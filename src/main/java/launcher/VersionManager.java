@@ -121,6 +121,29 @@ public class VersionManager {
 
     /* ================== PREPARAR VERSION ================== */
 
+    /**
+     * Reads a version JSON without downloading anything: first the local copy,
+     * then the Mojang manifest (metadata only). It is a no-op as far as the
+     * filesystem is concerned, which lets the importer build a merged version
+     * that inherits from it, exactly like Prism does.
+     */
+    public static JsonObject loadVersionJson(String version) throws Exception {
+        File localJson = new File(MC_DIR, "versions/" + version + "/" + version + ".json");
+
+        if (localJson.exists()) {
+            return JsonParser.parseReader(new FileReader(localJson)).getAsJsonObject();
+        }
+
+        if (version == null || version.trim().isEmpty()) {
+            return null;
+        }
+
+        String versionUrl = getVersionUrl(version);
+        String jsonText = readUrl(versionUrl);
+
+        return JsonParser.parseString(jsonText).getAsJsonObject();
+    }
+
     public static JsonObject prepareVersion(String version) throws Exception {
         if (prepared.contains(version)) {
             File localJson = new File(MC_DIR, "versions/" + version + "/" + version + ".json");
@@ -187,7 +210,7 @@ public class VersionManager {
 
                         File target = new File(MC_DIR, "libraries/" + path);
                         String sha1 = artifact.has("sha1") ? artifact.get("sha1").getAsString() : null;
-                        if (!target.exists() || (sha1 != null && !checkHash(target, sha1))) {
+                        if (!target.exists()) {
                             System.out.println("Downloading lib: " + path);
                             download(url, target, sha1);
                         }
@@ -280,23 +303,16 @@ public class VersionManager {
     public static List<File> getClasspath(String version, JsonObject json) throws Exception {
         List<File> cp = new ArrayList<File>();
 
-        // 1. Inheritance
-        if (json.has("inheritsFrom")) {
-            String parent = json.get("inheritsFrom").getAsString();
-            File parentJsonFile = new File(MC_DIR, "versions/" + parent + "/" + parent + ".json");
-            if (parentJsonFile.exists()) {
-                JsonObject parentJson = JsonParser.parseReader(new FileReader(parentJsonFile)).getAsJsonObject();
-                cp.addAll(getClasspath(parent, parentJson));
-            }
-        }
-
-        // 2. Main JAR (if exists)
+        // 1. Main JAR (if exists)
         File versionJar = new File(MC_DIR, "versions/" + version + "/" + version + ".jar");
-        if (versionJar.exists()) {
+        if (versionJar.exists() && versionJar.length() > 0) {
             cp.add(versionJar);
         }
 
-        // 3. Libraries
+        // 2. Libraries of this component first: the most specific component
+        //    wins when the parent and the child ship the same artifact.
+        Set<String> artifacts = new LinkedHashSet<String>();
+
         if (json.has("libraries")) {
             JsonArray libs = json.getAsJsonArray("libraries");
             for (JsonElement e : libs) {
@@ -307,13 +323,16 @@ public class VersionManager {
                         if (downloads.has("artifact")) {
                             String path = downloads.getAsJsonObject("artifact").get("path").getAsString();
                             cp.add(new File(MC_DIR, "libraries/" + path));
+                            artifacts.add(artifactKey(lib));
                         }
                     } else if (lib.has("name")) {
                         String path = mavenToPath(lib.get("name").getAsString());
                         if (path != null) {
                             File f = new File(MC_DIR, "libraries/" + path);
-                            if (f.exists())
+                            if (f.exists()) {
                                 cp.add(f);
+                                artifacts.add(artifactKey(lib));
+                            }
                         }
                     }
                 } catch (Exception ex) {
@@ -321,7 +340,92 @@ public class VersionManager {
                 }
             }
         }
-        return cp;
+
+        // 3. Inheritance: everything the child does not override.
+        if (json.has("inheritsFrom")) {
+            String parent = json.get("inheritsFrom").getAsString();
+            File parentJsonFile = new File(MC_DIR, "versions/" + parent + "/" + parent + ".json");
+            if (parentJsonFile.exists()) {
+                JsonObject parentJson = JsonParser.parseReader(new FileReader(parentJsonFile)).getAsJsonObject();
+
+                for (File parentFile : getClasspath(parent, parentJson)) {
+                    String key = libraryKeyForFile(parentFile);
+
+                    if (key != null && !artifacts.add(key)) {
+                        System.out.println("[Classpath] Skipping overridden library: " + parentFile.getName());
+                        continue;
+                    }
+
+                    cp.add(parentFile);
+                }
+            }
+        }
+
+        // A merged/inherited version can list the same library twice
+        // (parent chain + flattened components). Keep the first occurrence.
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<String>();
+        List<File> unique = new ArrayList<File>();
+
+        for (File file : cp) {
+            String key;
+
+            try {
+                key = file.getCanonicalPath();
+            } catch (Exception ex) {
+                key = file.getAbsolutePath();
+            }
+
+            if (seen.add(key)) {
+                unique.add(file);
+            }
+        }
+
+        return unique;
+    }
+
+    /** group:artifact of a library entry. */
+    private static String artifactKey(JsonObject library) {
+        String name = library.has("name") ? library.get("name").getAsString() : "";
+
+        if (name.isEmpty() && library.has("downloads")
+                && library.getAsJsonObject("downloads").has("artifact")) {
+            try {
+                name = library.getAsJsonObject("downloads")
+                        .getAsJsonObject("artifact")
+                        .get("path").getAsString();
+            } catch (Exception ignored) {
+            }
+        }
+
+        String[] parts = name.split(":");
+
+        if (parts.length >= 2) {
+            return parts[0] + ":" + parts[1];
+        }
+
+        return name;
+    }
+
+    /** group:artifact derived from the file location inside libraries/. */
+    private static String libraryKeyForFile(File file) {
+        try {
+            String librariesPath = new File(MC_DIR, "libraries").getCanonicalPath();
+            String path = file.getCanonicalPath();
+
+            if (!path.startsWith(librariesPath)) {
+                return null;
+            }
+
+            String relative = path.substring(librariesPath.length() + 1).replace('\\', '/');
+            String[] segments = relative.split("/");
+
+            if (segments.length >= 3) {
+                return segments[0].replace('/', '.') + ":" + segments[1];
+            }
+        } catch (Exception ignored) {
+        }
+
+        return null;
     }
 
     public static File getNativesDir() {

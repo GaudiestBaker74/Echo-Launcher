@@ -94,6 +94,7 @@ public class MinecraftLauncher {
         cmd.add("-XX:+ParallelRefProcEnabled");
         cmd.add("-Dsun.rmi.dgc.client.gcInterval=2147483646");
         addExtraJvmArgs(cmd, extraJvmArgs);
+        addComponentJvmArgs(cmd, version);
         cmd.add("-Dfile.encoding=UTF-8");
         cmd.add("-Dsun.stdout.encoding=UTF-8");
         cmd.add("-Dsun.stderr.encoding=UTF-8");
@@ -645,6 +646,40 @@ public class MinecraftLauncher {
         }
 
         return result;
+    }
+
+    /**
+     * Reads the "+jvmArgs" array that a flattened MultiMC/Prism component can
+     * store in its version JSON (for example the Knot system class loader).
+     */
+    private static void addComponentJvmArgs(List<String> cmd, String version) {
+        try {
+            File jsonFile = new File(VersionManager.MC_DIR, "versions/" + version + "/" + version + ".json");
+
+            if (!jsonFile.exists()) {
+                return;
+            }
+
+            JsonObject json = JsonParser.parseReader(new FileReader(jsonFile)).getAsJsonObject();
+
+            if (!json.has("+jvmArgs") || !json.get("+jvmArgs").isJsonArray()) {
+                return;
+            }
+
+            for (com.google.gson.JsonElement element : json.getAsJsonArray("+jvmArgs")) {
+                try {
+                    String arg = element.getAsString();
+
+                    if (!cmd.contains(arg)) {
+                        cmd.add(arg);
+                        System.out.println("[JVM Args] Added component arg: " + arg);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ex) {
+            System.err.println("[JVM Args] Could not read component arguments: " + ex.getMessage());
+        }
     }
 
     private static void applyCustomClientJarToClasspath(List<File> cp,

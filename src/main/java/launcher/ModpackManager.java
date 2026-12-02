@@ -40,6 +40,10 @@ public class ModpackManager {
             throw new Exception("Invalid modpack file.");
         }
 
+        if (MultiMCImporter.isMultiMCInstance(file)) {
+            return MultiMCImporter.importInstance(file, curseForgeApiKey, listener);
+        }
+
         if (isModrinthPack(file)) {
             return importModrinthPack(file, listener);
         }
@@ -48,7 +52,8 @@ public class ModpackManager {
             return importCurseForgePack(file, curseForgeApiKey, listener);
         }
 
-        throw new Exception("Unrecognized modpack format. Use .mrpack or CurseForge .zip.");
+        throw new Exception("Unrecognized format. Use a .mrpack, a CurseForge .zip modpack"
+                    + " or a MultiMC/Prism instance export (.zip with mmc-pack.json).");
     }
 
     /**
@@ -207,6 +212,11 @@ public class ModpackManager {
         }
 
         return "";
+    }
+
+    /** True when the archive is a MultiMC/Prism instance export, not a modpack. */
+    public static boolean isMultiMCInstance(File file) {
+        return MultiMCImporter.isMultiMCInstance(file);
     }
 
     public static boolean isModpack(File file) {

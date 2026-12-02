@@ -9292,7 +9292,9 @@ public class LauncherUI extends Application {
 
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Export instance");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("ZIP file", "*.zip"));
+        chooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("ZIP file (Echo Launcher)", "*.zip"),
+                new FileChooser.ExtensionFilter("MultiMC/Prism instance", "*.zip"));
         chooser.setInitialFileName(InstanceManager.safeName(instance.name) + ".zip");
 
         File selected = chooser.showSaveDialog(null);
@@ -9316,7 +9318,8 @@ public class LauncherUI extends Application {
             @Override
             protected Void call() throws Exception {
                 InstanceManager.saveInstance(selectedInstance);
-                InstanceManager.exportInstance(selectedInstance, targetZip);
+                MultiMCImporter.exportInstance(selectedInstance, targetZip,
+                        (MultiMCImporter.ProgressListener) null);
                 return null;
             }
         };
@@ -9352,8 +9355,11 @@ public class LauncherUI extends Application {
 
     private void importInstanceFromZip() {
         FileChooser chooser = new FileChooser();
-        chooser.setTitle("Import instance");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("ZIP file", "*.zip"));
+        chooser.setTitle("Import instance or modpack");
+        chooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("Instances and modpacks", "*.zip", "*.mrpack"),
+                new FileChooser.ExtensionFilter("MultiMC/Prism instance", "*.zip"),
+                new FileChooser.ExtensionFilter("Modrinth modpack", "*.mrpack"));
 
         File selected = chooser.showOpenDialog(null);
 
@@ -9370,6 +9376,15 @@ public class LauncherUI extends Application {
         Task<Instance> task = new Task<Instance>() {
             @Override
             protected Instance call() throws Exception {
+                if (MultiMCImporter.isMultiMCInstance(zipFile)) {
+                    return MultiMCImporter.importInstance(zipFile, getCurseForgeApiKey(),
+                            (MultiMCImporter.ProgressListener) null);
+                }
+
+                if (zipFile.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".mrpack")) {
+                    return ModpackManager.importModpack(zipFile, getCurseForgeApiKey());
+                }
+
                 return InstanceManager.importInstance(zipFile);
             }
         };
@@ -11907,14 +11922,22 @@ public class LauncherUI extends Application {
             return;
         }
 
-        showToast("Importing modpack...", "info");
-        statusLabel.setText("Importing modpack:" + file.getName());
+        boolean mmcInstance = MultiMCImporter.isMultiMCInstance(file);
+
+        showToast(mmcInstance ? "Importing instance..." : "Importing modpack...", "info");
+        statusLabel.setText((mmcInstance ? "Importing instance:" : "Importing modpack:")
+                + file.getName());
         progressBar.setVisible(true);
         progressBar.setProgress(-1);
 
         Task<Instance> task = new Task<Instance>() {
             @Override
             protected Instance call() throws Exception {
+                if (MultiMCImporter.isMultiMCInstance(file)) {
+                    return MultiMCImporter.importInstance(file, getCurseForgeApiKey(),
+                            (MultiMCImporter.ProgressListener) null);
+                }
+
                 return ModpackManager.importModpack(file, getCurseForgeApiKey());
             }
         };
