@@ -273,6 +273,8 @@ public class SkinViewer3D {
 
             Scene scene = new Scene(root, 620, 720, true);
 
+            ThemeManager.apply(scene);
+
             try {
                 scene.getStylesheets().add(SkinViewer3D.class.getResource("/style.css").toExternalForm());
             } catch (Exception ignored) {

@@ -116,7 +116,7 @@ public class PreLaunchChecker {
                     "ERROR",
                     "Duplicate mods detected",
                     "Some mods appear to be installed more than once: " + duplicates,
-                    "Open the Mods panel and remove or disable duplicate versions."
+                    "Open Tools → Duplicate mods to fix them automatically (the old copies are moved to a backup folder)."
             ));
         }
     }

@@ -12,33 +12,213 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicReference;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public class ModpackManager {
 
-    private static final String USER_AGENT = "ProfessionalMinecraftLauncher/1.0";
+    private static final String USER_AGENT = "EchoLauncher/1.0";
+
+    public interface ProgressListener {
+        void onStatus(String status);
+
+        void onProgress(int current, int total);
+    }
 
     public static Instance importModpack(File file, String curseForgeApiKey) throws Exception {
+        return importModpack(file, curseForgeApiKey, null);
+    }
+
+    public static Instance importModpack(File file,
+                                         String curseForgeApiKey,
+                                         ProgressListener listener) throws Exception {
         if (file == null || !file.exists()) {
             throw new Exception("Invalid modpack file.");
         }
 
         if (isModrinthPack(file)) {
-            return importModrinthPack(file);
+            return importModrinthPack(file, listener);
         }
 
         if (isCurseForgePack(file)) {
-            return importCurseForgePack(file, curseForgeApiKey);
+            return importCurseForgePack(file, curseForgeApiKey, listener);
         }
 
         throw new Exception("Unrecognized modpack format. Use .mrpack or CurseForge .zip.");
     }
 
+    /**
+     * Imports a modpack from a Modrinth/CurseForge page URL or from a direct
+     * .mrpack/.zip download URL.
+     */
+    public static Instance importFromUrl(String url,
+                                         String curseForgeApiKey,
+                                         File cacheDir,
+                                         ProgressListener listener) throws Exception {
+        if (url == null || url.trim().isEmpty()) {
+            throw new Exception("Invalid modpack URL.");
+        }
+
+        String cleanUrl = url.trim();
+        URI uri = URI.create(cleanUrl);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+
+        if (cacheDir == null) {
+            cacheDir = new File(PlatformManager.getLauncherDataDir(), "tmp-modpacks");
+        }
+
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs();
+        }
+
+        if (host.contains("modrinth.com") && !host.startsWith("cdn.")) {
+            String slug = extractSlug(path, "modpack", "project");
+            String version = extractVersionSegment(path);
+
+            if (slug.isEmpty()) {
+                throw new Exception("Could not read the Modrinth modpack slug from the URL.");
+            }
+
+            notify(listener, "Resolving Modrinth modpack " + slug + "...");
+
+            List<ModrinthClient.ModVersionFile> files = ModrinthClient.getVersionFiles(
+                    slug,
+                    "",
+                    "modpack",
+                    null);
+
+            if (files == null || files.isEmpty()) {
+                throw new Exception("No .mrpack versions found for " + slug);
+            }
+
+            ModrinthClient.ModVersionFile selected = files.get(0);
+
+            if (!version.isEmpty()) {
+                for (ModrinthClient.ModVersionFile candidate : files) {
+                    if (version.equalsIgnoreCase(candidate.versionNumber)
+                            || version.equalsIgnoreCase(candidate.versionId)
+                            || (candidate.versionId != null && candidate.versionId.contains(version))) {
+                        selected = candidate;
+                        break;
+                    }
+                }
+            }
+
+            File downloaded = new File(cacheDir, safeFileName(selected.filename));
+            downloadFileWithFallback(singleUrl(selected.url), downloaded, null, null, listener);
+
+            return importModpack(downloaded, curseForgeApiKey, listener);
+        }
+
+        if (host.contains("curseforge.com")) {
+            if (curseForgeApiKey == null || curseForgeApiKey.trim().isEmpty()) {
+                throw new Exception("To import CurseForge modpacks you need to configure the API Key.");
+            }
+
+            String slug = extractSlug(path, "modpacks", "projects", "modpack");
+
+            if (slug.isEmpty()) {
+                throw new Exception("Could not read the CurseForge modpack slug from the URL.");
+            }
+
+            notify(listener, "Resolving CurseForge modpack " + slug + "...");
+
+            String projectId = CurseForgeClient.findProjectIdBySlug(
+                    curseForgeApiKey,
+                    slug,
+                    "modpack");
+
+            ModrinthClient.ModVersionFile file = CurseForgeClient.getLatestVersionFile(
+                    curseForgeApiKey,
+                    projectId,
+                    "",
+                    "modpack",
+                    null);
+
+            File downloaded = new File(cacheDir, safeFileName(file.filename));
+            downloadFileWithFallback(singleUrl(file.url), downloaded, null, null, listener);
+
+            return importModpack(downloaded, curseForgeApiKey, listener);
+        }
+
+        String fileName = getFileNameFromUrl(cleanUrl);
+
+        if (fileName.isEmpty()) {
+            fileName = "modpack.mrpack";
+        }
+
+        String lower = fileName.toLowerCase(Locale.ROOT);
+
+        if (!lower.endsWith(".mrpack") && !lower.endsWith(".zip")) {
+            fileName = fileName + ".mrpack";
+        }
+
+        File downloaded = new File(cacheDir, safeFileName(fileName));
+        notify(listener, "Downloading modpack from URL...");
+        downloadFileWithFallback(singleUrl(cleanUrl), downloaded, null, null, listener);
+
+        return importModpack(downloaded, curseForgeApiKey, listener);
+    }
+
+    private static List<String> singleUrl(String url) {
+        List<String> urls = new ArrayList<String>();
+
+        if (url != null && !url.trim().isEmpty()) {
+            urls.add(url.trim());
+        }
+
+        return urls;
+    }
+
+    private static String extractSlug(String path, String... markers) {
+        if (path == null) {
+            return "";
+        }
+
+        String[] segments = path.split("/");
+
+        for (int i = 0; i < segments.length; i++) {
+            for (String marker : markers) {
+                if (marker.equalsIgnoreCase(segments[i]) && i + 1 < segments.length) {
+                    return segments[i + 1];
+                }
+            }
+        }
+
+        return "";
+    }
+
+    private static String extractVersionSegment(String path) {
+        if (path == null) {
+            return "";
+        }
+
+        String[] segments = path.split("/");
+
+        for (int i = 0; i < segments.length - 1; i++) {
+            if ("version".equalsIgnoreCase(segments[i]) || "versions".equalsIgnoreCase(segments[i])) {
+                return segments[i + 1];
+            }
+        }
+
+        return "";
+    }
+
+    public static boolean isModpack(File file) {
+        if (file == null || !file.exists()) {
+            return false;
+        }
+
+        return isModrinthPack(file) || isCurseForgePack(file);
+    }
+
     private static boolean isModrinthPack(File file) {
-        if (file.getName().toLowerCase().endsWith(".mrpack")) {
+        if (file.getName().toLowerCase(Locale.ROOT).endsWith(".mrpack")) {
             return true;
         }
 
@@ -67,7 +247,8 @@ public class ModpackManager {
         }
     }
 
-    private static Instance importModrinthPack(File packFile) throws Exception {
+    private static Instance importModrinthPack(File packFile,
+                                               ProgressListener listener) throws Exception {
         ZipFile zip = new ZipFile(packFile);
 
         try {
@@ -78,8 +259,14 @@ public class ModpackManager {
             }
 
             JsonObject index = JsonParser.parseReader(
-                    new java.io.InputStreamReader(zip.getInputStream(indexEntry), StandardCharsets.UTF_8)
-            ).getAsJsonObject();
+                    new java.io.InputStreamReader(zip.getInputStream(indexEntry), StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+
+            String game = getString(index, "game", "minecraft");
+
+            if (!"minecraft".equalsIgnoreCase(game)) {
+                throw new Exception("Unsupported modpack game: " + game);
+            }
 
             String name = getString(index, "name", cleanName(packFile.getName()));
             JsonObject dependencies = index.has("dependencies") && index.get("dependencies").isJsonObject()
@@ -87,35 +274,93 @@ public class ModpackManager {
                     : new JsonObject();
 
             String minecraftVersion = getString(dependencies, "minecraft", "");
-            String fabricLoader = getString(dependencies, "fabric-loader", "");
 
             if (minecraftVersion.trim().isEmpty()) {
                 throw new Exception("The modpack does not specify a Minecraft version.");
             }
 
+            String loader = null;
+            String loaderVersion = "";
+
+            if (has(dependencies, "fabric-loader")) {
+                loader = "fabric";
+                loaderVersion = getString(dependencies, "fabric-loader", "");
+            } else if (has(dependencies, "quilt-loader")) {
+                loader = "quilt";
+                loaderVersion = getString(dependencies, "quilt-loader", "");
+            } else if (has(dependencies, "neoforge")) {
+                loader = "neoforge";
+                loaderVersion = getString(dependencies, "neoforge", "");
+            } else if (has(dependencies, "forge")) {
+                loader = "forge";
+                loaderVersion = getString(dependencies, "forge", "");
+            }
+
             String instanceName = makeUniqueInstanceName(name);
+            notify(listener, "Creating instance " + instanceName + "...");
 
             Instance instance = InstanceManager.createInstance(
                     instanceName,
                     "Steve",
                     minecraftVersion,
-                    fabricLoader.isEmpty() ? "vanilla" : "fabric",
-                    4
-            );
+                    loader == null ? "vanilla" : loader,
+                    4);
+
+            instance.loaderVersion = loaderVersion;
+            instance.baseVersion = minecraftVersion;
+            instance.modpackSource = "Modrinth";
+            instance.modpackId = name;
+            instance.modpackVersionId = getString(index, "versionId", "");
 
             InstanceManager.ensureInstanceFolders(instance);
 
-            if (!fabricLoader.trim().isEmpty()) {
-                installFabricSync(instance, minecraftVersion, fabricLoader);
+            List<String> warnings = new ArrayList<String>();
+
+            if (loader != null) {
+                try {
+                    String installed = LoaderInstaller.install(
+                            loader,
+                            minecraftVersion,
+                            loaderVersion,
+                            new LoaderInstaller.Progress() {
+                                @Override
+                                public void status(String message) {
+                                    ModpackManager.notify(listener, message);
+                                }
+                            });
+
+                    if (installed != null && !installed.trim().isEmpty()) {
+                        instance.version = installed;
+                    }
+                } catch (Exception loaderError) {
+                    String warning = loader + " " + loaderVersion
+                            + " could not be installed automatically: " + loaderError.getMessage();
+                    warnings.add(warning);
+                    System.err.println("[Modpack] " + warning);
+                    notify(listener, warning);
+                }
             }
 
             File gameDir = InstanceManager.getGameDir(instance);
 
             if (index.has("files") && index.get("files").isJsonArray()) {
                 JsonArray files = index.getAsJsonArray("files");
+                int total = files.size();
+                int current = 0;
 
-                for (JsonElement e : files) {
-                    JsonObject fileObj = e.getAsJsonObject();
+                for (JsonElement element : files) {
+                    current++;
+
+                    if (!element.isJsonObject()) {
+                        continue;
+                    }
+
+                    JsonObject fileObj = element.getAsJsonObject();
+
+                    if (!isClientFile(fileObj)) {
+                        System.out.println("[Modpack] Skipping server-only file " + getString(fileObj, "path", ""));
+                        continue;
+                    }
 
                     String path = getString(fileObj, "path", "");
 
@@ -127,24 +372,58 @@ public class ModpackManager {
                         continue;
                     }
 
-                    JsonArray downloads = fileObj.getAsJsonArray("downloads");
+                    List<String> urls = new ArrayList<String>();
 
-                    if (downloads.size() == 0) {
+                    for (JsonElement download : fileObj.getAsJsonArray("downloads")) {
+                        try {
+                            String url = download.getAsString();
+
+                            if (url != null && !url.trim().isEmpty()) {
+                                urls.add(url);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+
+                    if (urls.isEmpty()) {
                         continue;
                     }
 
-                    String url = downloads.get(0).getAsString();
-
+                    String sha1 = getHash(fileObj, "sha1");
+                    String sha512 = getHash(fileObj, "sha512");
                     File target = safeResolve(gameDir, path);
 
-                    System.out.println("[Modpack] Downloading " + path);
-                    downloadFile(url, target);
+                    notify(listener, "Downloading " + path + "...");
+                    notifyProgress(listener, current, total);
+
+                    downloadFileWithFallback(urls, target, sha1, sha512, listener);
                 }
             }
 
+            // Mods disabled by the pack author inside overrides (mod.jar.disabled).
+            enableExplicitlyDisabledIndexFiles(zip, index, gameDir, listener);
+
             extractOverrides(zip, "overrides/", gameDir);
+            extractOverrides(zip, "client-overrides/", gameDir);
+
+            if (!warnings.isEmpty()) {
+                StringBuilder notes = new StringBuilder(instance.notes == null ? "" : instance.notes);
+
+                if (notes.length() > 0) {
+                    notes.append("\n\n");
+                }
+
+                notes.append("Modpack import warnings:\n");
+
+                for (String warning : warnings) {
+                    notes.append("- ").append(warning).append("\n");
+                }
+
+                instance.notes = notes.toString();
+            }
 
             InstanceManager.saveInstance(instance);
+            notify(listener, "Imported " + instance.name);
 
             return instance;
         } finally {
@@ -152,7 +431,76 @@ public class ModpackManager {
         }
     }
 
-    private static Instance importCurseForgePack(File packFile, String apiKey) throws Exception {
+    /**
+     * Prism/MultiMC honour the "env.unsupported" flag and mods that the pack
+     * author shipped disabled as part of the overrides. Index files are always
+     * downloaded, so a disabled override (foo.jar.disabled) has to win over the
+     * fresh download.
+     */
+    private static void enableExplicitlyDisabledIndexFiles(ZipFile zip,
+                                                          JsonObject index,
+                                                          File gameDir,
+                                                          ProgressListener listener) throws Exception {
+        if (index == null || !index.has("files") || !index.get("files").isJsonArray()) {
+            return;
+        }
+
+        String[] overrideRoots = new String[] { "overrides/", "client-overrides/" };
+
+        for (JsonElement element : index.getAsJsonArray("files")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+
+            String path = getString(element.getAsJsonObject(), "path", "");
+
+            if (path.trim().isEmpty()) {
+                continue;
+            }
+
+            for (String root : overrideRoots) {
+                ZipEntry disabled = zip.getEntry(root + path + ".disabled");
+
+                if (disabled == null) {
+                    continue;
+                }
+
+                File downloaded = safeResolve(gameDir, path);
+
+                if (downloaded.exists() && downloaded.delete()) {
+                    notify(listener, "Keeping " + path + " disabled as the modpack requests.");
+                }
+
+                break;
+            }
+        }
+    }
+
+    private static boolean has(JsonObject obj, String key) {
+        return obj != null && obj.has(key) && !obj.get(key).isJsonNull();
+    }
+
+    private static String getHash(JsonObject fileObj, String algorithm) {
+        if (!fileObj.has("hashes") || !fileObj.get("hashes").isJsonObject()) {
+            return "";
+        }
+
+        return getString(fileObj.getAsJsonObject("hashes"), algorithm, "");
+    }
+
+    private static boolean isClientFile(JsonObject fileObj) {
+        if (!fileObj.has("env") || !fileObj.get("env").isJsonObject()) {
+            return true;
+        }
+
+        String client = getString(fileObj.getAsJsonObject("env"), "client", "required");
+
+        return !"unsupported".equalsIgnoreCase(client);
+    }
+
+    private static Instance importCurseForgePack(File packFile,
+                                                 String apiKey,
+                                                 ProgressListener listener) throws Exception {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             throw new Exception("To import CurseForge modpacks you need to configure the API Key.");
         }
@@ -167,8 +515,8 @@ public class ModpackManager {
             }
 
             JsonObject manifest = JsonParser.parseReader(
-                    new java.io.InputStreamReader(zip.getInputStream(manifestEntry), StandardCharsets.UTF_8)
-            ).getAsJsonObject();
+                    new java.io.InputStreamReader(zip.getInputStream(manifestEntry), StandardCharsets.UTF_8))
+                    .getAsJsonObject();
 
             String name = getString(manifest, "name", cleanName(packFile.getName()));
 
@@ -179,39 +527,75 @@ public class ModpackManager {
                 throw new Exception("The modpack does not specify a Minecraft version.");
             }
 
-            String loaderId = "";
-            String loaderType = "vanilla";
+            String loader = null;
+            String loaderVersion = "";
 
             if (minecraft.has("modLoaders") && minecraft.get("modLoaders").isJsonArray()) {
                 JsonArray loaders = minecraft.getAsJsonArray("modLoaders");
 
-                for (JsonElement e : loaders) {
-                    JsonObject loader = e.getAsJsonObject();
+                for (JsonElement element : loaders) {
+                    JsonObject loaderObj = element.getAsJsonObject();
+                    String id = getString(loaderObj, "id", "");
 
-                    boolean primary = loader.has("primary") && loader.get("primary").getAsBoolean();
-                    String id = getString(loader, "id", "");
-
-                    if (primary || loaderId.isEmpty()) {
-                        loaderId = id;
+                    if (id.toLowerCase(Locale.ROOT).startsWith("fabric-")) {
+                        loader = "fabric";
+                        loaderVersion = id.substring("fabric-".length());
+                    } else if (id.toLowerCase(Locale.ROOT).startsWith("quilt-")) {
+                        loader = "quilt";
+                        loaderVersion = id.substring("quilt-".length());
+                    } else if (id.toLowerCase(Locale.ROOT).startsWith("neoforge-")) {
+                        loader = "neoforge";
+                        loaderVersion = id.substring("neoforge-".length());
+                    } else if (id.toLowerCase(Locale.ROOT).startsWith("forge-")) {
+                        loader = "forge";
+                        loaderVersion = id.substring("forge-".length());
                     }
                 }
             }
 
             String instanceName = makeUniqueInstanceName(name);
+            notify(listener, "Creating instance " + instanceName + "...");
 
             Instance instance = InstanceManager.createInstance(
                     instanceName,
                     "Steve",
                     minecraftVersion,
-                    loaderId.toLowerCase().startsWith("fabric") ? "fabric" : loaderType,
-                    4
-            );
+                    loader == null ? "vanilla" : loader,
+                    4);
+
+            instance.loaderVersion = loaderVersion;
+            instance.baseVersion = minecraftVersion;
+            instance.modpackSource = "CurseForge";
+            instance.modpackId = getString(manifest, "name", name);
+            instance.modpackVersionId = getString(manifest, "version", "");
 
             InstanceManager.ensureInstanceFolders(instance);
 
-            if (loaderId.toLowerCase().startsWith("fabric")) {
-                String fabricVersion = loaderId.substring("fabric-".length());
-                installFabricSync(instance, minecraftVersion, fabricVersion);
+            List<String> warnings = new ArrayList<String>();
+
+            if (loader != null) {
+                try {
+                    String installed = LoaderInstaller.install(
+                            loader,
+                            minecraftVersion,
+                            loaderVersion,
+                            new LoaderInstaller.Progress() {
+                                @Override
+                                public void status(String message) {
+                                    ModpackManager.notify(listener, message);
+                                }
+                            });
+
+                    if (installed != null && !installed.trim().isEmpty()) {
+                        instance.version = installed;
+                    }
+                } catch (Exception loaderError) {
+                    String warning = loader + " " + loaderVersion
+                            + " could not be installed automatically: " + loaderError.getMessage();
+                    warnings.add(warning);
+                    System.err.println("[Modpack] " + warning);
+                    notify(listener, warning);
+                }
             }
 
             File gameDir = InstanceManager.getGameDir(instance);
@@ -220,22 +604,37 @@ public class ModpackManager {
 
             if (manifest.has("files") && manifest.get("files").isJsonArray()) {
                 JsonArray files = manifest.getAsJsonArray("files");
+                int total = files.size();
+                int current = 0;
 
-                for (JsonElement e : files) {
-                    JsonObject f = e.getAsJsonObject();
+                for (JsonElement element : files) {
+                    current++;
 
-                    String projectId = getString(f, "projectID", "");
-                    String fileId = getString(f, "fileID", "");
-                    boolean required = !f.has("required") || f.get("required").getAsBoolean();
+                    JsonObject fileObj = element.getAsJsonObject();
+
+                    String projectId = getString(fileObj, "projectID", "");
+                    String fileId = getString(fileObj, "fileID", "");
+                    boolean required = !fileObj.has("required") || fileObj.get("required").getAsBoolean();
 
                     if (!required || projectId.isEmpty() || fileId.isEmpty()) {
                         continue;
                     }
 
-                    String downloadUrl = CurseForgeClient.getFileDownloadUrl(apiKey, projectId, fileId);
+                    notifyProgress(listener, current, total);
+                    notify(listener, "Resolving CurseForge file " + projectId + "/" + fileId + "...");
+
+                    String downloadUrl;
+
+                    try {
+                        downloadUrl = CurseForgeClient.getFileDownloadUrl(apiKey, projectId, fileId);
+                    } catch (Exception ex) {
+                        warnings.add("Could not resolve CurseForge file " + projectId + "/" + fileId
+                                + ": " + ex.getMessage());
+                        continue;
+                    }
 
                     if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-                        System.err.println("[Modpack] CurseForge file has no download URL: " + projectId + "/" + fileId);
+                        warnings.add("CurseForge file has no download URL: " + projectId + "/" + fileId);
                         continue;
                     }
 
@@ -247,62 +646,44 @@ public class ModpackManager {
 
                     File target = new File(modsDir, sanitizeFileName(fileName));
 
-                    System.out.println("[Modpack] Downloading CurseForge file " + projectId + "/" + fileId);
-                    downloadFile(downloadUrl, target);
+                    try {
+                        downloadFileWithFallback(
+                                singleUrl(downloadUrl),
+                                target,
+                                null,
+                                null,
+                                listener);
+                    } catch (Exception downloadError) {
+                        warnings.add("Could not download " + fileName + ": " + downloadError.getMessage());
+                    }
                 }
             }
 
             String overrides = getString(manifest, "overrides", "overrides");
             extractOverrides(zip, overrides + "/", gameDir);
 
+            if (!warnings.isEmpty()) {
+                StringBuilder notes = new StringBuilder(instance.notes == null ? "" : instance.notes);
+
+                if (notes.length() > 0) {
+                    notes.append("\n\n");
+                }
+
+                notes.append("Modpack import warnings:\n");
+
+                for (String warning : warnings) {
+                    notes.append("- ").append(warning).append("\n");
+                }
+
+                instance.notes = notes.toString();
+            }
+
             InstanceManager.saveInstance(instance);
+            notify(listener, "Imported " + instance.name);
 
             return instance;
         } finally {
             closeZip(zip);
-        }
-    }
-
-    private static void installFabricSync(final Instance instance,
-                                          final String minecraftVersion,
-                                          final String loaderVersion) throws Exception {
-        final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicReference<String> installedId = new AtomicReference<String>();
-        final AtomicReference<Exception> error = new AtomicReference<Exception>();
-
-        FabricManager.install(
-                new VersionEntry(minecraftVersion),
-                loaderVersion,
-                new FabricManager.LauncherCallback() {
-                    @Override
-                    public void onStatus(String status) {
-                        System.out.println("[Modpack/Fabric] " + status);
-                    }
-
-                    @Override
-                    public void onSuccess(String installedVersionId) {
-                        installedId.set(installedVersionId);
-                        latch.countDown();
-                    }
-
-                    @Override
-                    public void onError(String err) {
-                        error.set(new Exception(err));
-                        latch.countDown();
-                    }
-                }
-        );
-
-        latch.await();
-
-        if (error.get() != null) {
-            throw error.get();
-        }
-
-        if (installedId.get() != null && !installedId.get().trim().isEmpty()) {
-            instance.version = installedId.get();
-            instance.type = "fabric";
-            InstanceManager.saveInstance(instance);
         }
     }
 
@@ -362,11 +743,46 @@ public class ModpackManager {
         }
     }
 
-    private static void downloadFile(String urlStr, File target) throws Exception {
+    private static void downloadFileWithFallback(List<String> urls,
+                                                 File target,
+                                                 String expectedSha1,
+                                                 String expectedSha512,
+                                                 ProgressListener listener) throws Exception {
+        Exception lastError = null;
+
+        for (String url : urls) {
+            try {
+                downloadFile(url, target, expectedSha1, expectedSha512);
+                return;
+            } catch (Exception ex) {
+                lastError = ex;
+                System.err.println("[Modpack] Download failed from " + url + ": " + ex.getMessage());
+            }
+        }
+
+        if (lastError != null) {
+            throw lastError;
+        }
+
+        throw new Exception("No download URL available for " + target.getName());
+    }
+
+    private static void downloadFile(String urlStr,
+                                     File target,
+                                     String expectedSha1,
+                                     String expectedSha512) throws Exception {
         File parent = target.getParentFile();
 
         if (parent != null) {
             parent.mkdirs();
+        }
+
+        if (target.exists() && target.length() > 0) {
+            if (matchesHashes(target, expectedSha1, expectedSha512)) {
+                return;
+            }
+
+            target.delete();
         }
 
         HttpURLConnection conn = null;
@@ -404,6 +820,15 @@ public class ModpackManager {
             out.close();
             out = null;
 
+            if (tmp.length() == 0) {
+                throw new Exception("Downloaded file is empty: " + target.getName());
+            }
+
+            if (!matchesHashes(tmp, expectedSha1, expectedSha512)) {
+                tmp.delete();
+                throw new Exception("Hash mismatch for " + target.getName());
+            }
+
             if (target.exists()) {
                 target.delete();
             }
@@ -430,13 +855,72 @@ public class ModpackManager {
         }
     }
 
+    private static boolean matchesHashes(File file, String expectedSha1, String expectedSha512) {
+        try {
+            if (expectedSha1 != null && !expectedSha1.trim().isEmpty()) {
+                String actual = hash(file, "SHA-1");
+
+                if (!actual.equalsIgnoreCase(expectedSha1.trim())) {
+                    return false;
+                }
+            }
+
+            if (expectedSha512 != null && !expectedSha512.trim().isEmpty()) {
+                String actual = hash(file, "SHA-512");
+
+                if (!actual.equalsIgnoreCase(expectedSha512.trim())) {
+                    return false;
+                }
+            }
+
+            return true;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private static String hash(File file, String algorithm) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance(algorithm);
+        InputStream in = new java.io.FileInputStream(file);
+
+        try {
+            byte[] buffer = new byte[8192];
+            int read;
+
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+        } finally {
+            in.close();
+        }
+
+        byte[] bytes = digest.digest();
+        StringBuilder sb = new StringBuilder();
+
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+
+        return sb.toString();
+    }
+
     private static File safeResolve(File baseDir, String relativePath) throws Exception {
-        File target = new File(baseDir, relativePath);
+        if (relativePath == null || relativePath.trim().isEmpty()) {
+            throw new Exception("Invalid empty path in modpack.");
+        }
+
+        String normalized = relativePath.replace("\\", "/");
+
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+
+        File target = new File(baseDir, normalized);
 
         String base = baseDir.getCanonicalPath();
         String out = target.getCanonicalPath();
 
-        if (!out.startsWith(base + File.separator)) {
+        if (!out.equals(base) && !out.startsWith(base + File.separator)) {
             throw new Exception("Unsafe path in modpack: " + relativePath);
         }
 
@@ -467,11 +951,11 @@ public class ModpackManager {
 
         String name = fileName;
 
-        if (name.toLowerCase().endsWith(".mrpack")) {
+        if (name.toLowerCase(Locale.ROOT).endsWith(".mrpack")) {
             name = name.substring(0, name.length() - ".mrpack".length());
         }
 
-        if (name.toLowerCase().endsWith(".zip")) {
+        if (name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
             name = name.substring(0, name.length() - ".zip".length());
         }
 
@@ -502,6 +986,14 @@ public class ModpackManager {
         }
     }
 
+    private static String safeFileName(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return "modpack.mrpack";
+        }
+
+        return sanitizeFileName(name);
+    }
+
     private static String sanitizeFileName(String name) {
         if (name == null || name.trim().isEmpty()) {
             return "downloaded-file.jar";
@@ -519,6 +1011,20 @@ public class ModpackManager {
             return obj.get(key).getAsString();
         } catch (Exception ex) {
             return fallback;
+        }
+    }
+
+    private static void notify(ProgressListener listener, String message) {
+        System.out.println("[Modpack] " + message);
+
+        if (listener != null) {
+            listener.onStatus(message);
+        }
+    }
+
+    private static void notifyProgress(ProgressListener listener, int current, int total) {
+        if (listener != null) {
+            listener.onProgress(current, total);
         }
     }
 

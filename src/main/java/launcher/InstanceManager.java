@@ -3,17 +3,23 @@ package launcher;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
+import javax.imageio.ImageIO;
 
 public class InstanceManager {
 
@@ -137,6 +143,19 @@ public class InstanceManager {
 
         copy.icon = source.icon;
         copy.notes = source.notes;
+        copy.jvmArgs = source.jvmArgs;
+        copy.javaMajorVersion = source.javaMajorVersion;
+        copy.javaPath = source.javaPath;
+        copy.loaderVersion = source.loaderVersion;
+        copy.modpackSource = source.modpackSource;
+        copy.modpackId = source.modpackId;
+        copy.modpackVersionId = source.modpackVersionId;
+
+        File sourceIcon = new File(getInstanceDir(source), "icon.png");
+
+        if (sourceIcon.exists()) {
+            copy.iconImagePath = new File(getInstanceDir(copy), "icon.png").getAbsolutePath();
+        }
 
         copyDirectory(new File(source.gameDirPath), new File(copy.gameDirPath));
 
@@ -191,6 +210,51 @@ public class InstanceManager {
         return new File(instance.gameDirPath);
     }
 
+    /**
+     * Copies a user picked image into the instance folder as icon.png.
+     * Returns the absolute path of the stored icon.
+     */
+    public static String storeInstanceIcon(Instance instance, File source) throws Exception {
+        File dir = getInstanceDir(instance);
+        dir.mkdirs();
+
+        File target = new File(dir, "icon.png");
+
+        if (source == null || !source.exists()) {
+            return "";
+        }
+
+        try {
+            BufferedImage image = ImageIO.read(source);
+
+            if (image == null) {
+                throw new Exception("Unsupported image format.");
+            }
+
+            int size = 128;
+            BufferedImage scaled = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = scaled.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            int width = image.getWidth();
+            int height = image.getHeight();
+            double scale = Math.max((double) size / width, (double) size / height);
+            int drawWidth = (int) Math.round(width * scale);
+            int drawHeight = (int) Math.round(height * scale);
+            g.drawImage(image, (size - drawWidth) / 2, (size - drawHeight) / 2, drawWidth, drawHeight, null);
+            g.dispose();
+
+            ImageIO.write(scaled, "png", target);
+        } catch (Exception ex) {
+            Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        return target.getAbsolutePath();
+    }
+
     public static void ensureInstanceFolders(Instance instance) {
         File gameDir = getGameDir(instance);
 
@@ -200,6 +264,9 @@ public class InstanceManager {
         new File(gameDir, "config").mkdirs();
         new File(gameDir, "saves").mkdirs();
         new File(gameDir, "logs").mkdirs();
+        new File(gameDir, "screenshots").mkdirs();
+        new File(gameDir, "backups").mkdirs();
+        new File(gameDir, "client").mkdirs();
     }
 
     public static String safeName(String name) {
@@ -284,6 +351,7 @@ public class InstanceManager {
             zos = new ZipOutputStream(new FileOutputStream(zipFile));
 
             addFileToZip(zos, new File(instanceDir, "instance.json"), "instance.json");
+            addFileToZip(zos, new File(instanceDir, "icon.png"), "icon.png");
 
             File gameDir = getGameDir(instance);
 
@@ -291,6 +359,10 @@ public class InstanceManager {
             addDirectoryToZipIfExists(zos, new File(gameDir, "config"), "minecraft/config");
             addDirectoryToZipIfExists(zos, new File(gameDir, "resourcepacks"), "minecraft/resourcepacks");
             addDirectoryToZipIfExists(zos, new File(gameDir, "shaderpacks"), "minecraft/shaderpacks");
+            addDirectoryToZipIfExists(zos, new File(gameDir, "saves"), "minecraft/saves");
+            addDirectoryToZipIfExists(zos, new File(gameDir, "screenshots"), "minecraft/screenshots");
+            addDirectoryToZipIfExists(zos, new File(gameDir, "client"), "minecraft/client");
+            addDirectoryToZipIfExists(zos, new File(gameDir, ".launcher-content"), "minecraft/.launcher-content");
         } finally {
             if (zos != null) {
                 zos.close();
@@ -341,6 +413,12 @@ public class InstanceManager {
         instance.name = makeUniqueInstanceName(
                 instance.name == null || instance.name.trim().isEmpty() ? finalName : instance.name);
         instance.gameDirPath = new File(targetDir, "minecraft").getAbsolutePath();
+
+        File importedIcon = new File(targetDir, "icon.png");
+
+        if (importedIcon.exists()) {
+            instance.iconImagePath = importedIcon.getAbsolutePath();
+        }
 
         ensureInstanceFolders(instance);
         saveInstance(instance);

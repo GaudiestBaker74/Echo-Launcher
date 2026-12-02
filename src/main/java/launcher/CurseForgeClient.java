@@ -37,6 +37,32 @@ public class CurseForgeClient {
         return 6;
     }
 
+    private static int getLoaderType(String loader) {
+        if (loader == null) {
+            return 0;
+        }
+
+        String value = loader.trim().toLowerCase();
+
+        if ("forge".equals(value)) {
+            return 1;
+        }
+
+        if ("fabric".equals(value)) {
+            return 4;
+        }
+
+        if ("quilt".equals(value)) {
+            return 5;
+        }
+
+        if ("neoforge".equals(value)) {
+            return 6;
+        }
+
+        return 0;
+    }
+
     public static boolean validateApiKey(String apiKey) throws Exception {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             throw new Exception("API Key vacía.");
@@ -127,10 +153,95 @@ public class CurseForgeClient {
         return searchProjects(apiKey, "", projectType);
     }
 
+    public static String findProjectIdBySlug(String apiKey, String slug, String projectType) throws Exception {
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new Exception("CurseForge API Key not configured.");
+        }
+
+        if (slug == null || slug.trim().isEmpty()) {
+            throw new Exception("Invalid CurseForge slug.");
+        }
+
+        String cleanSlug = slug.trim();
+
+        String url = API_BASE
+                + "/mods/search"
+                + "?gameId=" + MINECRAFT_GAME_ID
+                + "&classId=" + getClassId(projectType)
+                + "&slug=" + encode(cleanSlug);
+
+        try {
+            JsonObject response = readJsonObject(apiKey, url);
+            String found = findSlugInResponse(response, cleanSlug);
+
+            if (!found.isEmpty()) {
+                return "curseforge:" + found;
+            }
+        } catch (Exception ex) {
+            System.err.println("[CurseForge] Slug lookup failed, trying search: " + ex.getMessage());
+        }
+
+        List<ModrinthClient.ModResult> results = searchProjects(apiKey, cleanSlug, projectType);
+        String fallback = "";
+
+        for (ModrinthClient.ModResult result : results) {
+            if (cleanSlug.equalsIgnoreCase(result.slug)) {
+                return result.projectId;
+            }
+
+            if (fallback.isEmpty()) {
+                fallback = result.projectId;
+            }
+        }
+
+        if (!fallback.isEmpty()) {
+            return fallback;
+        }
+
+        throw new Exception("CurseForge project not found: " + cleanSlug);
+    }
+
+    private static String findSlugInResponse(JsonObject response, String slug) {
+        if (response == null || !response.has("data") || !response.get("data").isJsonArray()) {
+            return "";
+        }
+
+        JsonArray data = response.getAsJsonArray("data");
+        String first = "";
+
+        for (JsonElement element : data) {
+            try {
+                JsonObject obj = element.getAsJsonObject();
+                String id = getString(obj, "id", "");
+                String resultSlug = getString(obj, "slug", "");
+
+                if (first.isEmpty() && !id.isEmpty()) {
+                    first = id;
+                }
+
+                if (slug.equalsIgnoreCase(resultSlug)) {
+                    return id;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        return first;
+    }
+
     public static ModrinthClient.ModVersionFile getLatestVersionFile(String apiKey,
             String projectId,
             String gameVersion,
             String projectType) throws Exception {
+        return getLatestVersionFile(apiKey, projectId, gameVersion, projectType,
+                "mod".equalsIgnoreCase(projectType) ? "fabric" : null);
+    }
+
+    public static ModrinthClient.ModVersionFile getLatestVersionFile(String apiKey,
+            String projectId,
+            String gameVersion,
+            String projectType,
+            String loader) throws Exception {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             throw new Exception("CurseForge API Key not configured.");
         }
@@ -145,18 +256,18 @@ public class CurseForgeClient {
             projectType = "mod";
         }
 
-        JsonArray files = requestFiles(apiKey, numericId, gameVersion, projectType, true);
+        JsonArray files = requestFiles(apiKey, numericId, gameVersion, projectType, loader);
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, gameVersion, projectType, false);
+            files = requestFiles(apiKey, numericId, gameVersion, projectType, null);
         }
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, null, projectType, true);
+            files = requestFiles(apiKey, numericId, null, projectType, loader);
         }
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, null, projectType, false);
+            files = requestFiles(apiKey, numericId, null, projectType, null);
         }
 
         if (files == null || files.size() == 0) {
@@ -165,48 +276,55 @@ public class CurseForgeClient {
 
         JsonObject selectedFile = selectBestFile(files, projectType);
 
-        String fileId = getString(selectedFile, "id", "");
-        String fileName = getString(selectedFile, "fileName", "");
-        String downloadUrl = getString(selectedFile, "downloadUrl", "");
+        return parseFile(apiKey, numericId, selectedFile, projectType);
+    }
 
-        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-            downloadUrl = requestDownloadUrl(apiKey, numericId, fileId);
+    public static ModrinthClient.ModVersionFile getVersionFileByFileId(String apiKey,
+            String projectId,
+            String fileId,
+            String projectType) throws Exception {
+        String numericId = stripCurseForgePrefix(projectId);
+
+        if (numericId.isEmpty() || fileId == null || fileId.trim().isEmpty()) {
+            throw new Exception("Invalid CurseForge file ID.");
         }
 
-        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-            throw new Exception("CurseForge didn't return download URL for " + fileName);
+        String url = API_BASE
+                + "/mods/"
+                + encode(numericId)
+                + "/files/"
+                + encode(fileId.trim());
+
+        JsonObject response = readJsonObject(apiKey, url);
+
+        if (!response.has("data") || !response.get("data").isJsonObject()) {
+            throw new Exception("CurseForge did not return the requested file.");
         }
 
-        List<String> dependencies = extractRequiredDependencies(selectedFile);
-
-        return new ModrinthClient.ModVersionFile(
-                downloadUrl,
-                fileName,
-                fileId,
-                "curseforge:" + numericId,
-                projectType,
-                dependencies);
+        return parseFile(apiKey, numericId, response.getAsJsonObject("data"), projectType);
     }
 
     private static JsonArray requestFiles(String apiKey,
             String numericProjectId,
             String gameVersion,
             String projectType,
-            boolean fabricOnly) throws Exception {
+            String loader) throws Exception {
         StringBuilder url = new StringBuilder();
 
         url.append(API_BASE)
                 .append("/mods/")
                 .append(encode(numericProjectId))
                 .append("/files")
-                .append("?pageSize=20");
+                .append("?pageSize=50");
 
         if (gameVersion != null && !gameVersion.trim().isEmpty()) {
             url.append("&gameVersion=").append(encode(gameVersion.trim()));
         }
 
-        if (fabricOnly && "mod".equalsIgnoreCase(projectType)) {
-            url.append("&modLoaderType=4");
+        int loaderType = getLoaderType(loader);
+
+        if (loaderType > 0 && "mod".equalsIgnoreCase(projectType)) {
+            url.append("&modLoaderType=").append(loaderType);
         }
 
         JsonObject response = readJsonObject(apiKey, url.toString());
@@ -256,8 +374,54 @@ public class CurseForgeClient {
         throw new Exception("No valid files found.");
     }
 
-    private static List<String> extractRequiredDependencies(JsonObject file) {
-        List<String> deps = new ArrayList<String>();
+    private static ModrinthClient.ModVersionFile parseFile(String apiKey,
+            String numericProjectId,
+            JsonObject file,
+            String projectType) throws Exception {
+        String fileId = getString(file, "id", "");
+        String fileName = getString(file, "fileName", "");
+        String displayName = getString(file, "displayName", fileName);
+        String downloadUrl = getString(file, "downloadUrl", "");
+
+        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
+            downloadUrl = requestDownloadUrl(apiKey, numericProjectId, fileId);
+        }
+
+        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
+            throw new Exception("CurseForge didn't return download URL for " + fileName);
+        }
+
+        List<ModrinthClient.Dependency> dependencies = extractDependencies(file);
+        List<String> dependencyProjectIds = new ArrayList<String>();
+
+        for (ModrinthClient.Dependency dependency : dependencies) {
+            if (dependency.isRequired()
+                    && dependency.projectId != null
+                    && !dependency.projectId.trim().isEmpty()
+                    && !dependencyProjectIds.contains(dependency.projectId)) {
+                dependencyProjectIds.add(dependency.projectId);
+            }
+        }
+
+        ModrinthClient.ModVersionFile result = new ModrinthClient.ModVersionFile(
+                downloadUrl,
+                fileName,
+                fileId,
+                "curseforge:" + numericProjectId,
+                projectType,
+                dependencyProjectIds);
+
+        result.dependencies = dependencies;
+        result.versionName = displayName;
+        result.versionNumber = displayName;
+        result.gameVersions = getStringArray(file, "gameVersions");
+        result.loaders = getStringArray(file, "gameVersions");
+
+        return result;
+    }
+
+    private static List<ModrinthClient.Dependency> extractDependencies(JsonObject file) {
+        List<ModrinthClient.Dependency> deps = new ArrayList<ModrinthClient.Dependency>();
 
         try {
             if (!file.has("dependencies") || !file.get("dependencies").isJsonArray()) {
@@ -270,22 +434,55 @@ public class CurseForgeClient {
                 JsonObject dep = element.getAsJsonObject();
 
                 int relationType = dep.has("relationType") ? dep.get("relationType").getAsInt() : -1;
+                String modId = getString(dep, "modId", "");
+                String fileId = getString(dep, "fileId", "");
 
-                if (relationType != 3) {
-                    continue;
+                String type;
+
+                switch (relationType) {
+                    case 2:
+                        type = "optional";
+                        break;
+                    case 3:
+                        type = "required";
+                        break;
+                    case 4:
+                        type = "embedded";
+                        break;
+                    case 5:
+                        type = "incompatible";
+                        break;
+                    case 6:
+                        type = "tool";
+                        break;
+                    default:
+                        type = "optional";
+                        break;
                 }
 
-                String modId = getString(dep, "modId", "");
-
                 if (modId != null && !modId.trim().isEmpty()) {
-                    String projectId = "curseforge:" + modId.trim();
-
-                    if (!deps.contains(projectId)) {
-                        deps.add(projectId);
-                    }
+                    deps.add(new ModrinthClient.Dependency(
+                            "curseforge:" + modId.trim(),
+                            fileId,
+                            type,
+                            ""));
                 }
             }
         } catch (Exception ignored) {
+        }
+
+        return deps;
+    }
+
+    private static List<String> extractRequiredDependencies(JsonObject file) {
+        List<String> deps = new ArrayList<String>();
+
+        for (ModrinthClient.Dependency dependency : extractDependencies(file)) {
+            if (dependency.isRequired()
+                    && !dependency.projectId.isEmpty()
+                    && !deps.contains(dependency.projectId)) {
+                deps.add(dependency.projectId);
+            }
         }
 
         return deps;
@@ -423,28 +620,58 @@ public class CurseForgeClient {
         }
     }
 
+    private static List<String> getStringArray(JsonObject obj, String key) {
+        List<String> values = new ArrayList<String>();
+
+        if (obj == null || !obj.has(key) || !obj.get(key).isJsonArray()) {
+            return values;
+        }
+
+        for (JsonElement element : obj.getAsJsonArray(key)) {
+            try {
+                values.add(element.getAsString());
+            } catch (Exception ignored) {
+            }
+        }
+
+        return values;
+    }
+
     public static List<ModrinthClient.ModVersionFile> getVersionFiles(String apiKey,
             String projectId,
             String gameVersion,
             String projectType) throws Exception {
+        return getVersionFiles(apiKey, projectId, gameVersion, projectType,
+                "mod".equalsIgnoreCase(projectType) ? "fabric" : null);
+    }
+
+    public static List<ModrinthClient.ModVersionFile> getVersionFiles(String apiKey,
+            String projectId,
+            String gameVersion,
+            String projectType,
+            String loader) throws Exception {
         String numericId = stripCurseForgePrefix(projectId);
+
+        if (numericId.isEmpty()) {
+            throw new Exception("Invalid CurseForge Project ID.");
+        }
 
         if (projectType == null || projectType.trim().isEmpty()) {
             projectType = "mod";
         }
 
-        JsonArray files = requestFiles(apiKey, numericId, gameVersion, projectType, true);
+        JsonArray files = requestFiles(apiKey, numericId, gameVersion, projectType, loader);
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, gameVersion, projectType, false);
+            files = requestFiles(apiKey, numericId, gameVersion, projectType, null);
         }
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, null, projectType, true);
+            files = requestFiles(apiKey, numericId, null, projectType, loader);
         }
 
         if (files == null || files.size() == 0) {
-            files = requestFiles(apiKey, numericId, null, projectType, false);
+            files = requestFiles(apiKey, numericId, null, projectType, null);
         }
 
         List<ModrinthClient.ModVersionFile> result = new ArrayList<ModrinthClient.ModVersionFile>();
@@ -452,31 +679,11 @@ public class CurseForgeClient {
         for (JsonElement element : files) {
             try {
                 JsonObject fileObj = element.getAsJsonObject();
+                ModrinthClient.ModVersionFile file = parseFile(apiKey, numericId, fileObj, projectType);
 
-                String fileId = getString(fileObj, "id", "");
-                String fileName = getString(fileObj, "fileName", "");
-                String displayName = getString(fileObj, "displayName", fileName);
-                String downloadUrl = getString(fileObj, "downloadUrl", "");
-
-                if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-                    downloadUrl = requestDownloadUrl(apiKey, numericId, fileId);
-                }
-
-                if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
-                    continue;
-                }
-
-                List<String> dependencies = extractRequiredDependencies(fileObj);
-
-                ModrinthClient.ModVersionFile file = new ModrinthClient.ModVersionFile(
-                        downloadUrl,
-                        fileName,
-                        fileId,
-                        "curseforge:" + numericId,
-                        projectType,
-                        dependencies);
-
-                file.versionId = displayName;
+                file.versionId = file.versionName == null || file.versionName.trim().isEmpty()
+                        ? getString(fileObj, "displayName", file.filename)
+                        : file.versionName;
 
                 result.add(file);
             } catch (Exception ignored) {

@@ -16,6 +16,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.scene.web.WebView;
@@ -734,9 +735,7 @@ public class LauncherUI extends Application {
                         File dir = InstanceManager.getGameDir(instance);
                         dir.mkdirs();
 
-                        if (Desktop.isDesktopSupported()) {
-                            Desktop.getDesktop().open(dir);
-                        }
+                        openFolder(dir);
                     } catch (Exception ex) {
                         statusLabel.setText("Could not open instance folder:" + ex.getMessage());
                     }
@@ -942,8 +941,22 @@ public class LauncherUI extends Application {
             HBox.setHgrow(graphicsCard, Priority.ALWAYS);
             HBox.setHgrow(cosmeticsCard, Priority.ALWAYS);
 
+            VBox toolsCard = createToolCard(
+                    "Tools",
+                    "Updater, duplicate mods, backups and URL import.",
+                    "🧰");
+
+            HBox.setHgrow(toolsCard, Priority.ALWAYS);
+
+            toolsCard.setOnMouseClicked(new EventHandler<MouseEvent>() {
+                @Override
+                public void handle(MouseEvent event) {
+                    showToolsDialog();
+                }
+            });
+
             toolsRow1.getChildren().addAll(modsCard, searchModsCard);
-            toolsRow2.getChildren().addAll(graphicsCard, cosmeticsCard);
+            toolsRow2.getChildren().addAll(graphicsCard, cosmeticsCard, toolsCard);
 
             toolsContainer.getChildren().addAll(toolsRow1, toolsRow2);
 
@@ -1050,8 +1063,18 @@ public class LauncherUI extends Application {
             Button topScreenshotsBtn = new Button("Captures");
             topScreenshotsBtn.getStyleClass().add("top-nav-button");
 
+            Button topToolsBtn = new Button("Tools");
+            topToolsBtn.getStyleClass().add("top-nav-button");
+
             Button topSettingsBtn = new Button("Settings");
             topSettingsBtn.getStyleClass().add("top-nav-button");
+
+            topToolsBtn.setOnAction(new EventHandler<ActionEvent>() {
+                @Override
+                public void handle(ActionEvent event) {
+                    showToolsDialog();
+                }
+            });
 
             topInstanceBtn.setOnAction(new EventHandler<ActionEvent>() {
                 @Override
@@ -1113,6 +1136,7 @@ public class LauncherUI extends Application {
                     topSkinsBtn,
                     topWorldsBtn,
                     topScreenshotsBtn,
+                    topToolsBtn,
                     topSettingsBtn);
 
             topSettingsBtn.setOnAction(new EventHandler<ActionEvent>() {
@@ -1335,12 +1359,8 @@ public class LauncherUI extends Application {
 
             // Scene
             Scene scene = new Scene(appOverlay, 1110, 680);
+            ThemeManager.init(scene);
             setupModpackDragAndDrop(scene);
-            try {
-                scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
-            } catch (Exception e) {
-                System.err.println("Could not load style.css");
-            }
 
             stage.setScene(scene);
             stage.setTitle("Echo Launcher");
@@ -1432,9 +1452,7 @@ public class LauncherUI extends Application {
 
             dir.mkdirs();
 
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().open(dir);
-            }
+            openFolder(dir);
         } catch (Exception ex) {
             statusLabel.setText("Could not open folder:" + ex.getMessage());
         }
@@ -1569,6 +1587,8 @@ public class LauncherUI extends Application {
 
         Scene scene = new Scene(root, 620, 640);
 
+        ThemeManager.apply(scene);
+
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception ignored) {
@@ -1637,6 +1657,80 @@ public class LauncherUI extends Application {
             iconEditBox.getSelectionModel().select("🌱");
         }
 
+        final File[] pickedIconHolder = new File[] { null };
+
+        final ImageView iconPreview = new ImageView();
+        iconPreview.setFitWidth(40);
+        iconPreview.setFitHeight(40);
+        iconPreview.setPreserveRatio(true);
+
+        final Label iconFileLabel = new Label(instance.iconImagePath == null
+                || instance.iconImagePath.trim().isEmpty()
+                        ? "No custom image"
+                        : new File(instance.iconImagePath).getName());
+        iconFileLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        if (instance.iconImagePath != null && !instance.iconImagePath.trim().isEmpty()) {
+            try {
+                File existingIcon = new File(instance.iconImagePath);
+
+                if (existingIcon.exists()) {
+                    iconPreview.setImage(new Image(existingIcon.toURI().toString(), 80, 80, true, true));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        Button pickIconBtn = new Button("Choose image...");
+        pickIconBtn.getStyleClass().add("secondary-button");
+
+        Button clearIconBtn = new Button("Remove image");
+        clearIconBtn.getStyleClass().add("secondary-button");
+
+        pickIconBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                FileChooser chooser = new FileChooser();
+                chooser.setTitle("Instance icon");
+                chooser.getExtensionFilters().addAll(
+                        new FileChooser.ExtensionFilter("Images", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"),
+                        new FileChooser.ExtensionFilter("All files", "*.*"));
+
+                File selected = chooser.showOpenDialog(dialog);
+
+                if (selected == null || !selected.exists()) {
+                    return;
+                }
+
+                try {
+                    Image image = new Image(selected.toURI().toString(), 128, 128, true, true);
+
+                    if (image.isError()) {
+                        throw new Exception("The image could not be read.");
+                    }
+
+                    iconPreview.setImage(image);
+                    iconFileLabel.setText(selected.getName());
+                    pickedIconHolder[0] = selected;
+                } catch (Exception ex) {
+                    showToast("Invalid icon image", "error");
+                }
+            }
+        });
+
+        clearIconBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                pickedIconHolder[0] = null;
+                iconPreview.setImage(null);
+                iconFileLabel.setText("No custom image");
+                iconPreview.getProperties().put("remove", Boolean.TRUE);
+            }
+        });
+
+        HBox iconPickerRow = new HBox(10, iconPreview, iconFileLabel, pickIconBtn, clearIconBtn);
+        iconPickerRow.setAlignment(Pos.CENTER_LEFT);
+
         final TextField usernameEditField = new TextField(
                 instance.username == null || instance.username.trim().isEmpty()
                         ? usernameField.getText()
@@ -1652,14 +1746,26 @@ public class LauncherUI extends Application {
             versionEditBox.getItems().setAll(versionBox.getItems());
         }
 
-        if (instance.version != null && !instance.version.trim().isEmpty()) {
-            for (VersionEntry v : versionEditBox.getItems()) {
-                if (v != null && v.id != null && v.id.equals(instance.version)) {
-                    versionEditBox.getSelectionModel().select(v);
-                    break;
-                }
+        String instanceVersionId = instance.version == null ? "" : instance.version.trim();
+        boolean instanceUsesLoaderProfile = isLoaderProfileId(instanceVersionId);
+
+        for (VersionEntry v : versionEditBox.getItems()) {
+            if (v == null || v.id == null) {
+                continue;
             }
-        } else if (versionBox.getValue() != null) {
+
+            if (v.id.equals(instanceVersionId)) {
+                versionEditBox.getSelectionModel().select(v);
+                break;
+            }
+
+            if (instanceUsesLoaderProfile && instance.baseVersion != null
+                    && v.id.equalsIgnoreCase(instance.baseVersion.trim())) {
+                versionEditBox.getSelectionModel().select(v);
+            }
+        }
+
+        if (versionEditBox.getValue() == null && versionBox != null && versionBox.getValue() != null) {
             versionEditBox.getSelectionModel().select(versionBox.getValue());
         }
 
@@ -1682,6 +1788,8 @@ public class LauncherUI extends Application {
                 nameField,
                 new Label("Icon"),
                 iconEditBox,
+                new Label("Custom icon image (optional)"),
+                iconPickerRow,
                 new Label("User"),
                 usernameEditField,
                 new Label("Version"),
@@ -1830,9 +1938,73 @@ public class LauncherUI extends Application {
             }
         });
 
-        Label javaHint = new Label("Java is automatically selected based on the version of Minecraft.");
+        Label javaHint = new Label("Java is automatically selected based on the version of Minecraft,"
+                + "unless you choose a specific runtime for this instance.");
         javaHint.setWrapText(true);
         javaHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        final ComboBox<String> javaMajorEditBox = new ComboBox<String>();
+        javaMajorEditBox.getItems().addAll(
+                "Automatic (recommended)",
+                "Java 8",
+                "Java 11",
+                "Java 16",
+                "Java 17",
+                "Java 21",
+                "Java 22",
+                "Java 23",
+                "Java 24",
+                "Java 25");
+        javaMajorEditBox.setMaxWidth(Double.MAX_VALUE);
+        javaMajorEditBox.getSelectionModel().select(javaMajorLabel(instance.javaMajorVersion));
+
+        final TextField javaPathEditField = new TextField(
+                instance.javaPath == null ? "" : instance.javaPath);
+        javaPathEditField.setPromptText("/usr/bin/java (optional)");
+
+        Button browseJavaBtn = new Button("Browse...");
+        browseJavaBtn.getStyleClass().add("secondary-button");
+
+        Button clearJavaPathBtn = new Button("Clear");
+        clearJavaPathBtn.getStyleClass().add("secondary-button");
+
+        browseJavaBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                FileChooser chooser = new FileChooser();
+                chooser.setTitle("Select the java executable");
+
+                File candidate = new File("/usr/lib/jvm");
+
+                if (candidate.isDirectory()) {
+                    chooser.setInitialDirectory(candidate);
+                }
+
+                File selected = chooser.showOpenDialog(dialog);
+
+                if (selected != null && selected.exists()) {
+                    javaPathEditField.setText(selected.getAbsolutePath());
+                }
+            }
+        });
+
+        clearJavaPathBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                javaPathEditField.clear();
+            }
+        });
+
+        HBox javaPathRow = new HBox(8, javaPathEditField, browseJavaBtn, clearJavaPathBtn);
+        javaPathRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(javaPathEditField, Priority.ALWAYS);
+
+        Label javaSelectorTitle = new Label("Java runtime for this instance");
+        javaSelectorTitle.setStyle("-fx-font-size: 13px; -fx-font-weight: 800; -fx-text-fill: #111827;");
+
+        Label javaLoaderLabel = new Label(getInstanceLoaderLabel(instance));
+        javaLoaderLabel.setWrapText(true);
+        javaLoaderLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
 
         Label jvmArgsTitle = new Label("Advanced JVM Arguments");
         jvmArgsTitle.setStyle("-fx-font-size: 13px; -fx-font-weight: 800; -fx-text-fill: #111827;");
@@ -1852,6 +2024,10 @@ public class LauncherUI extends Application {
                 ramHeader,
                 ramEditSlider,
                 javaHint,
+                javaSelectorTitle,
+                javaMajorEditBox,
+                javaPathRow,
+                javaLoaderLabel,
                 jvmArgsTitle,
                 jvmArgsArea,
                 jvmArgsHint);
@@ -2010,11 +2186,23 @@ public class LauncherUI extends Application {
                     instance.name = newName;
                     instance.icon = iconEditBox.getValue() == null ? "🌱" : iconEditBox.getValue();
                     instance.username = usernameEditField.getText() == null ? "" : usernameEditField.getText().trim();
-                    instance.version = selectedVersion.id;
-                    instance.type = detectProfileType(selectedVersion.id);
+                    if (!instanceUsesLoaderProfile
+                            || !selectedVersion.id.equalsIgnoreCase(
+                                    instance.baseVersion == null ? "" : instance.baseVersion.trim())) {
+                        instance.version = selectedVersion.id;
+                        instance.baseVersion = selectedVersion.id;
+                        instance.type = detectProfileType(selectedVersion.id);
+                        instance.loaderVersion = "";
+                    }
                     instance.ram = (int) ramEditSlider.getValue();
                     instance.notes = notesArea.getText() == null ? "" : notesArea.getText();
                     instance.jvmArgs = jvmArgsArea.getText() == null ? "" : jvmArgsArea.getText().trim();
+                    instance.javaMajorVersion = parseJavaMajorSelection(javaMajorEditBox.getValue());
+                    instance.javaPath = javaPathEditField.getText() == null
+                            ? ""
+                            : javaPathEditField.getText().trim();
+                    applyInstanceIconImage(instance, pickedIconHolder[0],
+                            Boolean.TRUE.equals(iconPreview.getProperties().get("remove")));
 
                     InstanceManager.ensureInstanceFolders(instance);
                     InstanceManager.saveInstance(instance);
@@ -2045,6 +2233,7 @@ public class LauncherUI extends Application {
         root.setTop(header);
         root.setCenter(scroll);
         Scene scene = new Scene(root, 1100, 680);
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -2207,6 +2396,8 @@ public class LauncherUI extends Application {
         root.setCenter(content);
 
         Scene scene = new Scene(root, 560, 620);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -2571,6 +2762,123 @@ public class LauncherUI extends Application {
         showInstanceTemplateDialog();
     }
 
+    private boolean isLoaderProfileId(String versionId) {
+        if (versionId == null) {
+            return false;
+        }
+
+        String lower = versionId.toLowerCase(java.util.Locale.ROOT);
+
+        return lower.startsWith("fabric-loader") || lower.startsWith("quilt-loader")
+                || lower.startsWith("forge-") || lower.startsWith("neoforge-")
+                || lower.contains("-forge-");
+    }
+
+    private String javaMajorLabel(int major) {
+        if (major <= 0) {
+            return "Automatic (recommended)";
+        }
+
+        return "Java " + major;
+    }
+
+    private int parseJavaMajorSelection(String value) {
+        if (value == null || value.trim().isEmpty() || value.startsWith("Automatic")) {
+            return 0;
+        }
+
+        String digits = value.replaceAll("[^0-9]", "");
+
+        if (digits.isEmpty()) {
+            return 0;
+        }
+
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private String getInstanceLoaderLabel(Instance instance) {
+        if (instance == null) {
+            return "";
+        }
+
+        StringBuilder builder = new StringBuilder();
+
+        if (instance.loaderVersion != null && !instance.loaderVersion.trim().isEmpty()) {
+            builder.append("Loader: ").append(instance.loaderVersion);
+        }
+
+        if (instance.modpackSource != null && !instance.modpackSource.trim().isEmpty()) {
+            if (builder.length() > 0) {
+                builder.append(" · ");
+            }
+
+            builder.append("Modpack: ").append(instance.modpackSource);
+
+            if (instance.modpackVersionId != null && !instance.modpackVersionId.trim().isEmpty()) {
+                builder.append(" ").append(instance.modpackVersionId);
+            }
+        }
+
+        if (builder.length() == 0) {
+            builder.append("Vanilla instance");
+        }
+
+        return builder.toString();
+    }
+
+    /**
+     * Copies the chosen image into the instance folder as icon.png and stores
+     * its path on the instance. A 128x128 PNG copy keeps the UI light.
+     */
+    private void applyInstanceIconImage(Instance instance, File picked, boolean remove) throws Exception {
+        if (instance == null) {
+            return;
+        }
+
+        File iconFile = new File(InstanceManager.getInstanceDir(instance), "icon.png");
+
+        if (remove) {
+            if (iconFile.exists()) {
+                iconFile.delete();
+            }
+
+            instance.iconImagePath = "";
+            return;
+        }
+
+        if (picked == null || !picked.exists()) {
+            return;
+        }
+
+        instance.iconImagePath = InstanceManager.storeInstanceIcon(instance, picked);
+    }
+
+    private File getInstanceIconImage(Instance instance) {
+        if (instance == null) {
+            return null;
+        }
+
+        if (instance.iconImagePath != null && !instance.iconImagePath.trim().isEmpty()) {
+            File file = new File(instance.iconImagePath);
+
+            if (file.exists()) {
+                return file;
+            }
+        }
+
+        File fallback = new File(InstanceManager.getInstanceDir(instance), "icon.png");
+
+        if (fallback.exists()) {
+            return fallback;
+        }
+
+        return null;
+    }
+
     private String getInstanceIcon(Instance instance) {
         if (instance == null || instance.icon == null || instance.icon.trim().isEmpty()) {
             return "🌱";
@@ -2880,6 +3188,24 @@ public class LauncherUI extends Application {
 
         if (heroInstanceIconLabel != null) {
             heroInstanceIconLabel.setText(getInstanceIcon(instance));
+
+            File iconImage = getInstanceIconImage(instance);
+
+            if (iconImage != null) {
+                try {
+                    Image image = new Image(iconImage.toURI().toString(), 96, 96, true, true);
+
+                    if (!image.isError()) {
+                        heroInstanceIconLabel.setText("");
+                        heroInstanceIconLabel.setGraphic(new ImageView(image));
+                        heroInstanceIconLabel.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+                    }
+                } catch (Exception ignored) {
+                }
+            } else {
+                heroInstanceIconLabel.setGraphic(null);
+                heroInstanceIconLabel.setContentDisplay(ContentDisplay.TEXT_ONLY);
+            }
         }
 
         if (heroInstanceNameLabel != null) {
@@ -3228,18 +3554,32 @@ public class LauncherUI extends Application {
             }
         });
 
-        ModrinthClient.ModVersionFile fileData = ModrinthClient.getLatestVersionFile(
-                projectId,
-                mcVersion,
-                type);
+        ModrinthClient.ModVersionFile fileData = null;
 
-        if (fileData.dependencyProjectIds != null && !fileData.dependencyProjectIds.isEmpty()) {
-            for (String depProjectId : fileData.dependencyProjectIds) {
+        if (selected.versionId != null && !selected.versionId.trim().isEmpty()) {
+            try {
+                fileData = ModrinthClient.getVersionFileByVersionId(selected.versionId);
+            } catch (Exception ex) {
+                System.err.println("[Dependencies] Could not resolve pinned version "
+                        + selected.versionId + ": " + ex.getMessage());
+            }
+        }
+
+        if (fileData == null) {
+            fileData = ModrinthClient.getLatestVersionFile(projectId, mcVersion, type);
+        }
+
+        List<DependencyRequest> dependencyRequests = buildDependencyRequests(fileData);
+
+        if (!dependencyRequests.isEmpty()) {
+            for (DependencyRequest request : dependencyRequests) {
+                String depProjectId = request.projectId;
+
                 if (depProjectId == null || depProjectId.trim().isEmpty()) {
                     continue;
                 }
 
-                if (isContentInstalled(depProjectId, "mod")) {
+                if (isContentInstalled(depProjectId, request.type)) {
                     continue;
                 }
 
@@ -3248,7 +3588,8 @@ public class LauncherUI extends Application {
                         depProjectId,
                         "Required dependency",
                         depProjectId,
-                        "mod");
+                        request.type);
+                depResult.versionId = request.versionId;
 
                 final String depStatus = "Installing required dependency:" + depProjectId;
                 Platform.runLater(new Runnable() {
@@ -3782,9 +4123,7 @@ public class LauncherUI extends Application {
                     File dir = getContentDirectory(type);
                     dir.mkdirs();
 
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(dir);
-                    }
+                    openFolder(dir);
                 } catch (Exception ex) {
                     status.setText("Could not open folder:" + ex.getMessage());
                 }
@@ -3850,6 +4189,8 @@ public class LauncherUI extends Application {
         refreshInstalledContentPanel("mod", list, status);
 
         Scene scene = new Scene(root, 820, 620);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -4087,9 +4428,7 @@ public class LauncherUI extends Application {
                     File dir = getContentDirectory(type);
                     dir.mkdirs();
 
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(dir);
-                    }
+                    openFolder(dir);
                 } catch (Exception ex) {
                     status.setText("Could not open folder:" + ex.getMessage());
                 }
@@ -5244,9 +5583,7 @@ public class LauncherUI extends Application {
                     File dir = getContentDirectory(type);
                     dir.mkdirs();
 
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(dir);
-                    }
+                    openFolder(dir);
                 } catch (Exception ex) {
                     status.setText("Could not open folder:" + ex.getMessage());
                 }
@@ -5257,6 +5594,8 @@ public class LauncherUI extends Application {
         root.setCenter(content);
 
         Scene scene = new Scene(root, 760, 620);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -5357,11 +5696,11 @@ public class LauncherUI extends Application {
         appearanceTitle.setStyle("-fx-font-size: 16px; -fx-font-weight: 900; -fx-text-fill: #111827;");
 
         final ComboBox<String> themeBox = new ComboBox<String>();
-        themeBox.getItems().addAll("Sure", "Dark (coming soon)");
-        themeBox.getSelectionModel().select(prefs.get("theme", "Sure"));
+        themeBox.getItems().addAll(ThemeManager.LIGHT, ThemeManager.DARK);
+        themeBox.getSelectionModel().select(ThemeManager.getCurrentTheme());
         themeBox.setMaxWidth(Double.MAX_VALUE);
 
-        Label themeHint = new Label("The dark theme will be prepared for the next step.");
+        Label themeHint = new Label("Switch between the light and dark theme. The change is applied immediately.");
         themeHint.setWrapText(true);
         themeHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
 
@@ -5371,11 +5710,11 @@ public class LauncherUI extends Application {
                 String selected = themeBox.getValue();
 
                 if (selected == null) {
-                    selected = "Sure";
+                    selected = ThemeManager.LIGHT;
                 }
 
-                prefs.put("theme", selected);
-                statusLabel.setText("Selected topic:" + selected);
+                ThemeManager.setTheme(selected);
+                statusLabel.setText("Selected theme: " + selected);
             }
         });
 
@@ -5636,6 +5975,8 @@ public class LauncherUI extends Application {
 
         Scene scene = new Scene(root, 720, 680);
 
+        ThemeManager.apply(scene);
+
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception ignored) {
@@ -5828,6 +6169,74 @@ public class LauncherUI extends Application {
         return null;
     }
 
+    /**
+     * A required dependency, optionally pinned to an exact version and to a
+     * specific content type (Modrinth allows dependencies between projects of
+     * different types, e.g. a resource pack required by a modpack).
+     */
+    private static class DependencyRequest {
+        final String projectId;
+        final String versionId;
+        final String type;
+
+        DependencyRequest(String projectId, String versionId, String type) {
+            this.projectId = projectId;
+            this.versionId = versionId;
+            this.type = type == null || type.trim().isEmpty() ? "mod" : type;
+        }
+    }
+
+    private List<DependencyRequest> buildDependencyRequests(ModrinthClient.ModVersionFile fileData) {
+        List<DependencyRequest> requests = new ArrayList<DependencyRequest>();
+
+        if (fileData == null) {
+            return requests;
+        }
+
+        if (fileData.dependencies != null) {
+            for (ModrinthClient.Dependency dependency : fileData.dependencies) {
+                if (dependency == null || dependency.projectId == null
+                        || dependency.projectId.trim().isEmpty()) {
+                    continue;
+                }
+
+                String type = dependency.dependencyType != null
+                        && dependency.dependencyType.toLowerCase(java.util.Locale.ROOT).startsWith("incompatible")
+                                ? "incompatible"
+                                : "mod";
+
+                if ("incompatible".equals(type)) {
+                    continue;
+                }
+
+                String fileName = dependency.fileName == null ? "" : dependency.fileName.toLowerCase(java.util.Locale.ROOT);
+
+                if (fileName.endsWith(".zip")) {
+                    if (fileName.contains("shader")) {
+                        type = "shader";
+                    } else if (fileName.contains("resourcepack") || fileName.contains("resource-pack")) {
+                        type = "resourcepack";
+                    }
+                }
+
+                requests.add(new DependencyRequest(
+                        dependency.projectId,
+                        dependency.versionId,
+                        type));
+            }
+        }
+
+        if (requests.isEmpty() && fileData.dependencyProjectIds != null) {
+            for (String projectId : fileData.dependencyProjectIds) {
+                if (projectId != null && !projectId.trim().isEmpty()) {
+                    requests.add(new DependencyRequest(projectId, null, "mod"));
+                }
+            }
+        }
+
+        return requests;
+    }
+
     private File installCurseForgeContentWithDependencies(ModrinthClient.ModResult selected,
             String mcVersion,
             Label statusLabel,
@@ -5894,13 +6303,17 @@ public class LauncherUI extends Application {
                 mcVersion,
                 type);
 
-        if (fileData.dependencyProjectIds != null && !fileData.dependencyProjectIds.isEmpty()) {
-            for (String depProjectId : fileData.dependencyProjectIds) {
+        List<DependencyRequest> dependencyRequests = buildDependencyRequests(fileData);
+
+        if (!dependencyRequests.isEmpty()) {
+            for (DependencyRequest request : dependencyRequests) {
+                String depProjectId = request.projectId;
+
                 if (depProjectId == null || depProjectId.trim().isEmpty()) {
                     continue;
                 }
 
-                if (isContentInstalled(depProjectId, "mod")) {
+                if (isContentInstalled(depProjectId, request.type)) {
                     continue;
                 }
 
@@ -5909,7 +6322,8 @@ public class LauncherUI extends Application {
                         depProjectId,
                         "CurseForge Required Dependency",
                         depProjectId,
-                        "mod");
+                        request.type);
+                depResult.versionId = request.versionId;
 
                 final String depStatus = "Installing CurseForge dependency:" + depProjectId;
 
@@ -6371,9 +6785,7 @@ public class LauncherUI extends Application {
                     File skinsDir = new File(VersionManager.MC_DIR, "skins");
                     skinsDir.mkdirs();
 
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(skinsDir);
-                    }
+                    openFolder(skinsDir);
                 } catch (Exception ex) {
                     ex.printStackTrace();
                 }
@@ -6403,6 +6815,8 @@ public class LauncherUI extends Application {
         });
 
         Scene scene = new Scene(root, 520, 560);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -7168,9 +7582,7 @@ public class LauncherUI extends Application {
                     File shaderpacksDir = new File(getCurrentInstanceGameDir(), "shaderpacks");
                     shaderpacksDir.mkdirs();
 
-                    if (Desktop.isDesktopSupported()) {
-                        Desktop.getDesktop().open(shaderpacksDir);
-                    }
+                    openFolder(shaderpacksDir);
                 } catch (Exception ex) {
                     statusLbl.setText("Could not open shaderpacks folder:" + ex.getMessage());
                 }
@@ -7195,6 +7607,8 @@ public class LauncherUI extends Application {
                 closeBtn);
 
         Scene scene = new Scene(root, 520, 560);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -7742,11 +8156,72 @@ public class LauncherUI extends Application {
     }
 
     private String getCurrentMinecraftVersionForMods() {
+        Instance current = getCurrentInstance();
+
+        if (current != null && current.baseVersion != null
+                && !current.baseVersion.trim().isEmpty()) {
+            return current.baseVersion.trim();
+        }
+
+        if (current != null) {
+            String detected = extractMinecraftVersionForMods(current.version);
+
+            if (detected.matches("\\d+\\.\\d+(\\.\\d+)?")) {
+                return detected;
+            }
+        }
+
         if (versionBox.getValue() == null) {
             return "";
         }
 
         return extractMinecraftVersionForMods(versionBox.getValue().id);
+    }
+
+    private String getInstanceLoaderType(Instance instance) {
+        if (instance == null) {
+            return "";
+        }
+
+        if (instance.type != null && !instance.type.trim().isEmpty()) {
+            String type = instance.type.trim().toLowerCase(java.util.Locale.ROOT);
+
+            if (type.contains("neoforge")) {
+                return "neoforge";
+            }
+
+            if (type.contains("forge")) {
+                return "forge";
+            }
+
+            if (type.contains("quilt")) {
+                return "quilt";
+            }
+
+            if (type.contains("fabric")) {
+                return "fabric";
+            }
+        }
+
+        String version = instance.version == null ? "" : instance.version.toLowerCase(java.util.Locale.ROOT);
+
+        if (version.contains("neoforge")) {
+            return "neoforge";
+        }
+
+        if (version.contains("forge")) {
+            return "forge";
+        }
+
+        if (version.contains("quilt")) {
+            return "quilt";
+        }
+
+        if (version.contains("fabric")) {
+            return "fabric";
+        }
+
+        return "vanilla";
     }
 
     private void downloadModFile(String urlStr, File targetFile) throws Exception {
@@ -7865,14 +8340,12 @@ public class LauncherUI extends Application {
         HBox buttons = new HBox(10);
         buttons.setAlignment(Pos.CENTER_RIGHT);
 
-        Button openFolderBtn = new Button("Open Folder in Windows");
+        Button openFolderBtn = new Button("Open folder");
         openFolderBtn.setOnAction(new EventHandler<ActionEvent>() {
             @Override
             public void handle(ActionEvent event) {
                 try {
-                    if (Desktop.isDesktopSupported()) {
-                        PlatformManager.openFolder(folder);
-                    }
+                    PlatformManager.openFolder(folder);
                 } catch (Exception ex) {
                 }
             }
@@ -7893,6 +8366,8 @@ public class LauncherUI extends Application {
         VBox.setVgrow(listView, Priority.ALWAYS);
 
         Scene scene = new Scene(vbox, 400, 500);
+
+        ThemeManager.apply(scene);
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception e) {
@@ -8354,6 +8829,8 @@ public class LauncherUI extends Application {
 
         Scene scene = new Scene(root, 680, 620);
 
+        ThemeManager.apply(scene);
+
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception ignored) {
@@ -8581,13 +9058,17 @@ public class LauncherUI extends Application {
         final Task<Void> task = new Task<Void>() {
             @Override
             protected Void call() throws Exception {
+                Instance launchTarget = getCurrentInstance();
+
                 MinecraftLauncher.launch(
                         entry.id,
                         username,
                         ram,
                         gameDir,
                         getCurrentCustomClientJar(),
-                        getCurrentJvmArgs());
+                        getCurrentJvmArgs(),
+                        launchTarget == null || launchTarget.javaPath == null ? "" : launchTarget.javaPath,
+                        launchTarget == null ? 0 : launchTarget.javaMajorVersion);
                 return null;
             }
         };
@@ -9062,6 +9543,7 @@ public class LauncherUI extends Application {
             @Override
             protected Void call() throws Exception {
                 boolean openedModsPanelNeeded = false;
+                boolean fixedDuplicates = false;
 
                 for (PreLaunchChecker.PreLaunchIssue issue : issues) {
                     if (issue == null || issue.title == null) {
@@ -9077,7 +9559,11 @@ public class LauncherUI extends Application {
                     } else if (title.contains("shaders installed but iris is missing")) {
                         installRequiredModrinthModForCurrentInstance("iris", "Iris Shaders");
                     } else if (title.contains("duplicate mods")) {
-                        openedModsPanelNeeded = true;
+                        if (!fixedDuplicates) {
+                            File modsDir = new File(getCurrentInstanceGameDir(), "mods");
+                            List<File> moved = ModMaintenance.fixDuplicates(modsDir, getModsBackupsRoot());
+                            fixedDuplicates = !moved.isEmpty();
+                        }
                     } else if (title.contains("sametch version")) {
                         openedModsPanelNeeded = true;
                     }
@@ -9129,6 +9615,866 @@ public class LauncherUI extends Application {
         t.start();
     }
 
+    /*
+     * ============================================================
+     * TOOLS / MAINTENANCE
+     * ============================================================
+     */
+
+    private File getModsBackupsRoot() {
+        File dir = new File(getLauncherDataDir(), "mods-backups");
+
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+
+        return dir;
+    }
+
+    private void showToolsDialog() {
+        final Instance instance = getCurrentInstance();
+
+        final Stage dialog = new Stage();
+        dialog.setTitle("Tools");
+        dialog.initModality(Modality.APPLICATION_MODAL);
+
+        BorderPane root = new BorderPane();
+        root.setStyle("-fx-background-color: #f6f8fb;");
+
+        VBox header = new VBox(6);
+        header.setPadding(new Insets(22, 24, 14, 24));
+
+        Label title = new Label("Tools");
+        title.setStyle("-fx-font-size: 28px; -fx-font-weight: 900; -fx-text-fill: #111827;");
+
+        Label subtitle = new Label(instance == null
+                ? "Import modpacks from a URL."
+                : "Updater, duplicate mods, backups and URL import for "
+                        + (instance.name == null ? "the current instance" : instance.name) + ".");
+        subtitle.setStyle("-fx-font-size: 13px; -fx-text-fill: #6b7280;");
+        subtitle.setWrapText(true);
+
+        header.getChildren().addAll(title, subtitle);
+
+        TabPane tabs = new TabPane();
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+
+        /* ---------------------------------------------------------- */
+        /* UPDATER                                                    */
+        /* ---------------------------------------------------------- */
+        VBox updaterBox = new VBox(12);
+        updaterBox.setPadding(new Insets(16));
+
+        Label updaterHint = new Label(
+                "Checks every installed mod, shader and resource pack against Modrinth and CurseForge."
+                        + "Files without a launcher marker are identified by their SHA-1 hash.");
+        updaterHint.setWrapText(true);
+        updaterHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        TableView<ModUpdater.UpdateCandidate> updatesTable = new TableView<ModUpdater.UpdateCandidate>();
+        updatesTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        VBox.setVgrow(updatesTable, Priority.ALWAYS);
+
+        TableColumn<ModUpdater.UpdateCandidate, Boolean> selectCol =
+                new TableColumn<ModUpdater.UpdateCandidate, Boolean>("");
+        selectCol.setCellValueFactory(
+                new javafx.util.Callback<TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, Boolean>,
+                        javafx.beans.value.ObservableValue<Boolean>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<Boolean> call(
+                            TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, Boolean> data) {
+                        return new javafx.beans.property.SimpleBooleanProperty(data.getValue().selected);
+                    }
+                });
+        selectCol.setCellFactory(javafx.scene.control.cell.CheckBoxTableCell
+                .forTableColumn(new javafx.util.Callback<Integer, javafx.beans.value.ObservableValue<Boolean>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<Boolean> call(Integer index) {
+                        return null;
+                    }
+                }));
+        selectCol.setCellFactory(new javafx.util.Callback<TableColumn<ModUpdater.UpdateCandidate, Boolean>,
+                TableCell<ModUpdater.UpdateCandidate, Boolean>>() {
+            @Override
+            public TableCell<ModUpdater.UpdateCandidate, Boolean> call(
+                    TableColumn<ModUpdater.UpdateCandidate, Boolean> column) {
+                return new TableCell<ModUpdater.UpdateCandidate, Boolean>() {
+                    private final CheckBox box = new CheckBox();
+
+                    @Override
+                    protected void updateItem(Boolean item, boolean empty) {
+                        super.updateItem(item, empty);
+
+                        if (empty || getTableRow() == null || getTableRow().getItem() == null) {
+                            setGraphic(null);
+                            return;
+                        }
+
+                        ModUpdater.UpdateCandidate candidate =
+                                (ModUpdater.UpdateCandidate) getTableRow().getItem();
+
+                        box.setSelected(candidate.selected);
+                        box.setOnAction(new EventHandler<ActionEvent>() {
+                            @Override
+                            public void handle(ActionEvent event) {
+                                candidate.selected = box.isSelected();
+                            }
+                        });
+
+                        setGraphic(box);
+                    }
+                };
+            }
+        });
+        selectCol.setMaxWidth(44);
+        selectCol.setMinWidth(44);
+
+        TableColumn<ModUpdater.UpdateCandidate, String> nameCol =
+                new TableColumn<ModUpdater.UpdateCandidate, String>("Content");
+        nameCol.setCellValueFactory(
+                new javafx.util.Callback<TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String>,
+                        javafx.beans.value.ObservableValue<String>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<String> call(
+                            TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String> data) {
+                        return new javafx.beans.property.SimpleStringProperty(data.getValue().getDisplayTitle());
+                    }
+                });
+
+        TableColumn<ModUpdater.UpdateCandidate, String> providerCol =
+                new TableColumn<ModUpdater.UpdateCandidate, String>("Provider");
+        providerCol.setCellValueFactory(
+                new javafx.util.Callback<TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String>,
+                        javafx.beans.value.ObservableValue<String>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<String> call(
+                            TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String> data) {
+                        return new javafx.beans.property.SimpleStringProperty(data.getValue().provider);
+                    }
+                });
+        providerCol.setMaxWidth(130);
+
+        TableColumn<ModUpdater.UpdateCandidate, String> currentCol =
+                new TableColumn<ModUpdater.UpdateCandidate, String>("Installed");
+        currentCol.setCellValueFactory(
+                new javafx.util.Callback<TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String>,
+                        javafx.beans.value.ObservableValue<String>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<String> call(
+                            TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String> data) {
+                        return new javafx.beans.property.SimpleStringProperty(data.getValue().currentVersion);
+                    }
+                });
+
+        TableColumn<ModUpdater.UpdateCandidate, String> latestCol =
+                new TableColumn<ModUpdater.UpdateCandidate, String>("Available");
+        latestCol.setCellValueFactory(
+                new javafx.util.Callback<TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String>,
+                        javafx.beans.value.ObservableValue<String>>() {
+                    @Override
+                    public javafx.beans.value.ObservableValue<String> call(
+                            TableColumn.CellDataFeatures<ModUpdater.UpdateCandidate, String> data) {
+                        return new javafx.beans.property.SimpleStringProperty(data.getValue().latestVersion);
+                    }
+                });
+
+        updatesTable.getColumns().addAll(selectCol, nameCol, providerCol, currentCol, latestCol);
+        updatesTable.setPlaceholder(new Label("No updates have been checked yet."));
+        updatesTable.setPrefHeight(320);
+
+        Label updaterStatus = new Label(instance == null
+                ? "Select an instance first."
+                : "Ready.");
+        updaterStatus.setWrapText(true);
+        updaterStatus.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        HBox updaterButtons = new HBox(10);
+        updaterButtons.setAlignment(Pos.CENTER_LEFT);
+
+        Button checkBtn = new Button("Check for updates");
+        checkBtn.getStyleClass().add("button");
+
+        Button applyBtn = new Button("Update selected");
+        applyBtn.getStyleClass().add("secondary-button");
+        applyBtn.setDisable(true);
+
+        updaterButtons.getChildren().addAll(checkBtn, applyBtn);
+
+        checkBtn.setDisable(instance == null);
+        checkBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    updaterStatus.setText("Select an instance first.");
+                    return;
+                }
+
+                final String minecraftVersion = getCurrentMinecraftVersionForMods();
+                final String loader = getInstanceLoaderType(target);
+
+                checkBtn.setDisable(true);
+                applyBtn.setDisable(true);
+                updaterStatus.setText("Scanning installed content...");
+
+                Task<List<ModUpdater.UpdateCandidate>> task = new Task<List<ModUpdater.UpdateCandidate>>() {
+                    @Override
+                    protected List<ModUpdater.UpdateCandidate> call() throws Exception {
+                        return ModUpdater.checkForUpdates(
+                                target,
+                                minecraftVersion,
+                                loader,
+                                getCurseForgeApiKey(),
+                                new ModUpdater.Progress() {
+                                    @Override
+                                    public void status(String message) {
+                                        Platform.runLater(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                updaterStatus.setText(message);
+                                            }
+                                        });
+                                    }
+                                });
+                    }
+                };
+
+                task.setOnSucceeded(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        List<ModUpdater.UpdateCandidate> candidates = task.getValue();
+
+                        updatesTable.getItems().setAll(candidates);
+                        checkBtn.setDisable(false);
+
+                        if (candidates.isEmpty()) {
+                            updaterStatus.setText("Everything is up to date.");
+                            applyBtn.setDisable(true);
+                        } else {
+                            updaterStatus.setText(candidates.size() + " update(s) available.");
+                            applyBtn.setDisable(false);
+                        }
+                    }
+                });
+
+                task.setOnFailed(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        checkBtn.setDisable(false);
+
+                        Throwable ex = task.getException();
+                        updaterStatus.setText("Error checking updates: "
+                                + (ex == null ? "unknown error" : ex.getMessage()));
+                    }
+                });
+
+                Thread thread = new Thread(task, "Mod-Update-Check");
+                thread.setDaemon(true);
+                thread.start();
+            }
+        });
+
+        applyBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    return;
+                }
+
+                final List<ModUpdater.UpdateCandidate> selection = new ArrayList<ModUpdater.UpdateCandidate>();
+
+                for (ModUpdater.UpdateCandidate candidate : updatesTable.getItems()) {
+                    if (candidate.selected) {
+                        selection.add(candidate);
+                    }
+                }
+
+                if (selection.isEmpty()) {
+                    updaterStatus.setText("Select at least one update.");
+                    return;
+                }
+
+                checkBtn.setDisable(true);
+                applyBtn.setDisable(true);
+                updaterStatus.setText("Updating " + selection.size() + " file(s)...");
+
+                Task<Integer> task = new Task<Integer>() {
+                    @Override
+                    protected Integer call() throws Exception {
+                        int updated = 0;
+
+                        for (ModUpdater.UpdateCandidate candidate : selection) {
+                            try {
+                                ModUpdater.applyUpdate(target, candidate);
+                                updated++;
+                            } catch (Exception ex) {
+                                System.err.println("[Updater] Failed "
+                                        + candidate.getDisplayTitle() + ": " + ex.getMessage());
+                            }
+                        }
+
+                        return updated;
+                    }
+                };
+
+                task.setOnSucceeded(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        updaterStatus.setText("Updated content: " + task.getValue());
+                        showToast("Updated " + task.getValue() + " file(s)", "success");
+                        updatesTable.getItems().clear();
+                        checkBtn.setDisable(false);
+                    }
+                });
+
+                task.setOnFailed(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        checkBtn.setDisable(false);
+                        updaterStatus.setText("Error updating content.");
+                    }
+                });
+
+                Thread thread = new Thread(task, "Mod-Update-Apply");
+                thread.setDaemon(true);
+                thread.start();
+            }
+        });
+
+        updaterBox.getChildren().addAll(updaterHint, updatesTable, updaterStatus, updaterButtons);
+
+        /* ---------------------------------------------------------- */
+        /* DUPLICATE MODS                                             */
+        /* ---------------------------------------------------------- */
+        VBox duplicatesBox = new VBox(12);
+        duplicatesBox.setPadding(new Insets(16));
+
+        Label duplicatesHint = new Label(
+                "Finds mods that share the same mod id and keeps the newest version."
+                        + "Removed files are moved to the launcher folder, never deleted.");
+        duplicatesHint.setWrapText(true);
+        duplicatesHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        TextArea duplicatesReport = new TextArea();
+        duplicatesReport.setEditable(false);
+        duplicatesReport.setWrapText(false);
+        duplicatesReport.getStyleClass().add("console-output");
+        VBox.setVgrow(duplicatesReport, Priority.ALWAYS);
+        duplicatesReport.setPrefHeight(300);
+
+        Label duplicatesStatus = new Label(instance == null
+                ? "Select an instance first."
+                : "Ready.");
+        duplicatesStatus.setWrapText(true);
+        duplicatesStatus.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        HBox duplicatesButtons = new HBox(10);
+        duplicatesButtons.setAlignment(Pos.CENTER_LEFT);
+
+        Button scanDuplicatesBtn = new Button("Scan duplicates");
+        scanDuplicatesBtn.getStyleClass().add("button");
+        scanDuplicatesBtn.setDisable(instance == null);
+
+        Button fixDuplicatesBtn = new Button("Fix duplicates");
+        fixDuplicatesBtn.getStyleClass().add("secondary-button");
+        fixDuplicatesBtn.setDisable(true);
+
+        duplicatesButtons.getChildren().addAll(scanDuplicatesBtn, fixDuplicatesBtn);
+
+        scanDuplicatesBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    return;
+                }
+
+                File modsDir = new File(InstanceManager.getGameDir(target), "mods");
+                List<ModMaintenance.DuplicateGroup> groups = ModMaintenance.findDuplicates(modsDir);
+
+                if (groups.isEmpty()) {
+                    duplicatesReport.setText("No duplicate mods were found.");
+                    duplicatesStatus.setText("No duplicates.");
+                    fixDuplicatesBtn.setDisable(true);
+                    return;
+                }
+
+                StringBuilder report = new StringBuilder();
+
+                for (ModMaintenance.DuplicateGroup group : groups) {
+                    report.append(group.describe()).append("\n");
+                }
+
+                duplicatesReport.setText(report.toString());
+                duplicatesStatus.setText(groups.size() + " duplicate group(s) found.");
+                fixDuplicatesBtn.setDisable(false);
+            }
+        });
+
+        fixDuplicatesBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    return;
+                }
+
+                try {
+                    File modsDir = new File(InstanceManager.getGameDir(target), "mods");
+                    List<File> moved = ModMaintenance.fixDuplicates(modsDir, getModsBackupsRoot());
+
+                    if (moved.isEmpty()) {
+                        duplicatesStatus.setText("Nothing to fix.");
+                    } else {
+                        duplicatesStatus.setText("Moved " + moved.size()
+                                + " duplicate file(s) to " + getModsBackupsRoot().getAbsolutePath());
+                        showToast("Duplicates fixed: " + moved.size(), "success");
+                    }
+
+                    duplicatesReport.setText("");
+                    fixDuplicatesBtn.setDisable(true);
+                } catch (Exception ex) {
+                    duplicatesStatus.setText("Error fixing duplicates: " + ex.getMessage());
+                    showToast("Error fixing duplicates", "error");
+                }
+            }
+        });
+
+        duplicatesBox.getChildren().addAll(
+                duplicatesHint, duplicatesReport, duplicatesStatus, duplicatesButtons);
+
+        /* ---------------------------------------------------------- */
+        /* BACKUPS                                                    */
+        /* ---------------------------------------------------------- */
+        VBox backupsBox = new VBox(12);
+        backupsBox.setPadding(new Insets(16));
+
+        Label backupsHint = new Label(
+                "Creates full instance backups or restores them. The restore can create a safety backup first.");
+        backupsHint.setWrapText(true);
+        backupsHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        final CheckBox modsCheck = new CheckBox("Mods");
+        modsCheck.setSelected(true);
+        final CheckBox configCheck = new CheckBox("Config");
+        configCheck.setSelected(true);
+        final CheckBox resourcePacksCheck = new CheckBox("Resource packs");
+        resourcePacksCheck.setSelected(true);
+        final CheckBox shaderPacksCheck = new CheckBox("Shaders");
+        shaderPacksCheck.setSelected(true);
+        final CheckBox savesCheck = new CheckBox("Worlds");
+        savesCheck.setSelected(true);
+        final CheckBox screenshotsCheck = new CheckBox("Screenshots");
+        final CheckBox logsCheck = new CheckBox("Logs");
+
+        FlowPane optionsPane = new FlowPane(12, 8,
+                modsCheck, configCheck, resourcePacksCheck, shaderPacksCheck,
+                savesCheck, screenshotsCheck, logsCheck);
+
+        ListView<File> backupList = new ListView<File>();
+        VBox.setVgrow(backupList, Priority.ALWAYS);
+        backupList.setPrefHeight(220);
+        backupList.setCellFactory(new javafx.util.Callback<ListView<File>, ListCell<File>>() {
+            @Override
+            public ListCell<File> call(ListView<File> listView) {
+                return new ListCell<File>() {
+                    @Override
+                    protected void updateItem(File item, boolean empty) {
+                        super.updateItem(item, empty);
+
+                        if (empty || item == null) {
+                            setText(null);
+                            return;
+                        }
+
+                        setText(item.getName() + "  ·  " + formatFileSize(item.length()));
+                    }
+                };
+            }
+        });
+
+        Label backupsStatus = new Label(instance == null ? "Select an instance first." : "Ready.");
+        backupsStatus.setWrapText(true);
+        backupsStatus.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        HBox backupsButtons = new HBox(10);
+        backupsButtons.setAlignment(Pos.CENTER_LEFT);
+
+        Button createBackupBtn = new Button("Create backup");
+        createBackupBtn.getStyleClass().add("button");
+        createBackupBtn.setDisable(instance == null);
+
+        Button restoreBackupBtn = new Button("Restore");
+        restoreBackupBtn.getStyleClass().add("secondary-button");
+        restoreBackupBtn.setDisable(true);
+
+        Button openBackupsBtn = new Button("Open folder");
+        openBackupsBtn.getStyleClass().add("secondary-button");
+        openBackupsBtn.setDisable(instance == null);
+
+        Button deleteBackupBtn = new Button("Delete");
+        deleteBackupBtn.getStyleClass().add("secondary-button");
+        deleteBackupBtn.setDisable(true);
+
+        backupsButtons.getChildren().addAll(
+                createBackupBtn, restoreBackupBtn, openBackupsBtn, deleteBackupBtn);
+
+        final Runnable refreshBackups = new Runnable() {
+            @Override
+            public void run() {
+                Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    return;
+                }
+
+                backupList.getItems().setAll(BackupManager.listBackups(target));
+            }
+        };
+
+        backupList.getSelectionModel().selectedItemProperty().addListener(new ChangeListener<File>() {
+            @Override
+            public void changed(ObservableValue<? extends File> observable, File oldValue, File newValue) {
+                boolean selected = newValue != null;
+                restoreBackupBtn.setDisable(!selected);
+                deleteBackupBtn.setDisable(!selected);
+            }
+        });
+
+        createBackupBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                final Instance target = getCurrentInstance();
+
+                if (target == null) {
+                    return;
+                }
+
+                BackupManager.BackupOptions options = new BackupManager.BackupOptions();
+                options.mods = modsCheck.isSelected();
+                options.config = configCheck.isSelected();
+                options.resourcePacks = resourcePacksCheck.isSelected();
+                options.shaderPacks = shaderPacksCheck.isSelected();
+                options.saves = savesCheck.isSelected();
+                options.screenshots = screenshotsCheck.isSelected();
+                options.logs = logsCheck.isSelected();
+
+                createBackupBtn.setDisable(true);
+                backupsStatus.setText("Creating backup...");
+
+                final BackupManager.BackupOptions finalOptions = options;
+
+                Task<File> task = new Task<File>() {
+                    @Override
+                    protected File call() throws Exception {
+                        return BackupManager.createBackup(target, finalOptions,
+                                new BackupManager.ProgressListener() {
+                                    @Override
+                                    public void onStatus(final String message) {
+                                        Platform.runLater(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                backupsStatus.setText(message);
+                                            }
+                                        });
+                                    }
+
+                                    @Override
+                                    public void onProgress(int current, int total) {
+                                    }
+                                });
+                    }
+                };
+
+                task.setOnSucceeded(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        createBackupBtn.setDisable(false);
+                        File backup = task.getValue();
+                        backupsStatus.setText("Backup created: " + backup.getName());
+                        showToast("Backup created", "success");
+                        refreshBackups.run();
+                    }
+                });
+
+                task.setOnFailed(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        createBackupBtn.setDisable(false);
+                        Throwable ex = task.getException();
+                        backupsStatus.setText("Error creating backup: "
+                                + (ex == null ? "unknown error" : ex.getMessage()));
+                    }
+                });
+
+                Thread thread = new Thread(task, "Instance-Backup");
+                thread.setDaemon(true);
+                thread.start();
+            }
+        });
+
+        restoreBackupBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                final Instance target = getCurrentInstance();
+                final File selected = backupList.getSelectionModel().getSelectedItem();
+
+                if (target == null || selected == null) {
+                    return;
+                }
+
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+                confirm.setTitle("Restore backup");
+                confirm.setHeaderText("Restore " + selected.getName() + "?");
+                confirm.setContentText("The current content of the instance will be replaced."
+                        + " A safety backup is created first.");
+
+                java.util.Optional<ButtonType> answer = confirm.showAndWait();
+
+                if (!answer.isPresent() || answer.get() != ButtonType.OK) {
+                    return;
+                }
+
+                restoreBackupBtn.setDisable(true);
+                backupsStatus.setText("Restoring...");
+
+                Task<Instance> task = new Task<Instance>() {
+                    @Override
+                    protected Instance call() throws Exception {
+                        return BackupManager.restoreBackup(target, selected, true,
+                                new BackupManager.ProgressListener() {
+                                    @Override
+                                    public void onStatus(final String message) {
+                                        Platform.runLater(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                backupsStatus.setText(message);
+                                            }
+                                        });
+                                    }
+
+                                    @Override
+                                    public void onProgress(int current, int total) {
+                                    }
+                                });
+                    }
+                };
+
+                task.setOnSucceeded(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        restoreBackupBtn.setDisable(false);
+                        backupsStatus.setText("Backup restored.");
+                        showToast("Backup restored", "success");
+                        refreshInstanceViews();
+                        refreshBackups.run();
+                    }
+                });
+
+                task.setOnFailed(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        restoreBackupBtn.setDisable(false);
+                        Throwable ex = task.getException();
+                        backupsStatus.setText("Error restoring backup: "
+                                + (ex == null ? "unknown error" : ex.getMessage()));
+                    }
+                });
+
+                Thread thread = new Thread(task, "Instance-Restore");
+                thread.setDaemon(true);
+                thread.start();
+            }
+        });
+
+        openBackupsBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                Instance target = getCurrentInstance();
+
+                if (target != null) {
+                    openFolder(BackupManager.getInstanceBackupDir(target));
+                }
+            }
+        });
+
+        deleteBackupBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                File selected = backupList.getSelectionModel().getSelectedItem();
+
+                if (selected == null) {
+                    return;
+                }
+
+                Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+                confirm.setTitle("Delete backup");
+                confirm.setHeaderText("Eliminate this backup?");
+                confirm.setContentText(selected.getName());
+
+                java.util.Optional<ButtonType> answer = confirm.showAndWait();
+
+                if (answer.isPresent() && answer.get() == ButtonType.OK) {
+                    selected.delete();
+                    backupsStatus.setText("Backup deleted.");
+                    refreshBackups.run();
+                }
+            }
+        });
+
+        backupsBox.getChildren().addAll(
+                backupsHint, optionsPane, backupList, backupsStatus, backupsButtons);
+
+        /* ---------------------------------------------------------- */
+        /* IMPORT FROM URL                                            */
+        /* ---------------------------------------------------------- */
+        VBox importBox = new VBox(12);
+        importBox.setPadding(new Insets(16));
+
+        Label importHint = new Label(
+                "Paste a Modrinth project page, a CurseForge file page or a direct .mrpack/.zip URL."
+                        + "The modpack is imported as a new instance.");
+        importHint.setWrapText(true);
+        importHint.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        final TextField urlField = new TextField();
+        urlField.setPromptText("https://modrinth.com/modpack/adrenaline");
+
+        Label importStatus = new Label("Ready.");
+        importStatus.setWrapText(true);
+        importStatus.setStyle("-fx-font-size: 12px; -fx-text-fill: #6b7280;");
+
+        ProgressBar importBar = new ProgressBar(0);
+        importBar.setMaxWidth(Double.MAX_VALUE);
+        importBar.setVisible(false);
+
+        HBox importButtons = new HBox(10);
+        importButtons.setAlignment(Pos.CENTER_LEFT);
+
+        Button importUrlBtn = new Button("Import modpack");
+        importUrlBtn.getStyleClass().add("button");
+
+        importButtons.getChildren().add(importUrlBtn);
+
+        importUrlBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                final String url = urlField.getText() == null ? "" : urlField.getText().trim();
+
+                if (url.isEmpty()) {
+                    importStatus.setText("Paste a URL first.");
+                    return;
+                }
+
+                File cacheDir = new File(getLauncherDataDir(), "tmp-modpacks");
+
+                importUrlBtn.setDisable(true);
+                importBar.setVisible(true);
+                importBar.setProgress(-1);
+                importStatus.setText("Preparing import...");
+
+                Task<Instance> task = new Task<Instance>() {
+                    @Override
+                    protected Instance call() throws Exception {
+                        return ModpackManager.importFromUrl(
+                                url,
+                                getCurseForgeApiKey(),
+                                cacheDir,
+                                new ModpackManager.ProgressListener() {
+                                    @Override
+                                    public void onStatus(final String status) {
+                                        Platform.runLater(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                importStatus.setText(status);
+                                            }
+                                        });
+                                    }
+
+                                    @Override
+                                    public void onProgress(final int current, final int total) {
+                                        Platform.runLater(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (total > 0) {
+                                                    importBar.setProgress((double) current / total);
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                    }
+                };
+
+                task.setOnSucceeded(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        importUrlBtn.setDisable(false);
+                        importBar.setVisible(false);
+
+                        Instance imported = task.getValue();
+
+                        instances.add(imported);
+                        refreshInstanceViews();
+                        selectInstance(imported);
+                        loadVersions();
+
+                        importStatus.setText("Imported modpack: " + imported.name);
+                        showToast("Imported modpack: " + imported.name, "success");
+                    }
+                });
+
+                task.setOnFailed(new EventHandler<WorkerStateEvent>() {
+                    @Override
+                    public void handle(WorkerStateEvent event) {
+                        importUrlBtn.setDisable(false);
+                        importBar.setVisible(false);
+
+                        Throwable ex = task.getException();
+                        String message = ex == null || ex.getMessage() == null
+                                ? "unknown error"
+                                : ex.getMessage();
+
+                        importStatus.setText("Error importing modpack: " + message);
+                        showToast("Error importing modpack", "error");
+                    }
+                });
+
+                Thread thread = new Thread(task, "Import-Modpack-URL");
+                thread.setDaemon(true);
+                thread.start();
+            }
+        });
+
+        importBox.getChildren().addAll(importHint, urlField, importBar, importStatus, importButtons);
+
+        Tab updaterTab = new Tab("Updater", updaterBox);
+        Tab duplicatesTab = new Tab("Duplicate mods", duplicatesBox);
+        Tab backupsTab = new Tab("Backups", backupsBox);
+        Tab importTab = new Tab("Import from URL", importBox);
+
+        tabs.getTabs().addAll(updaterTab, duplicatesTab, backupsTab, importTab);
+
+        root.setTop(header);
+        root.setCenter(tabs);
+
+        Scene scene = new Scene(root, 940, 660);
+
+        ThemeManager.apply(scene);
+
+        dialog.setScene(scene);
+        dialog.setMinWidth(820);
+        dialog.setMinHeight(560);
+        dialog.show();
+
+        refreshBackups.run();
+    }
+
     private void showWorldManagerDialog() {
         final Stage dialog = new Stage();
         dialog.setTitle("World Manager");
@@ -9166,6 +10512,9 @@ public class LauncherUI extends Application {
         backupBtn.getStyleClass().add("button");
         backupBtn.setDisable(true);
 
+        Button restoreBtn = new Button("Restore backup");
+        restoreBtn.getStyleClass().add("secondary-button");
+
         Button deleteBtn = new Button("Delete");
         deleteBtn.getStyleClass().add("secondary-button");
         deleteBtn.setDisable(true);
@@ -9173,7 +10522,7 @@ public class LauncherUI extends Application {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        actions.getChildren().addAll(refreshBtn, openSavesBtn, spacer, backupBtn, deleteBtn);
+        actions.getChildren().addAll(refreshBtn, openSavesBtn, spacer, backupBtn, restoreBtn, deleteBtn);
 
         final ListView<File> worldsList = new ListView<File>();
         worldsList.getStyleClass().add("list-view");
@@ -9260,6 +10609,54 @@ public class LauncherUI extends Application {
             }
         });
 
+        restoreBtn.setOnAction(new EventHandler<ActionEvent>() {
+            @Override
+            public void handle(ActionEvent event) {
+                File backupsDir = getInstanceWorldBackupsDir();
+                File[] backups = backupsDir.listFiles(new java.io.FilenameFilter() {
+                    @Override
+                    public boolean accept(File dir, String name) {
+                        return name.toLowerCase().endsWith(".zip");
+                    }
+                });
+
+                if (backups == null || backups.length == 0) {
+                    status.setText("There are no world backups for this instance.");
+                    showToast("No world backups found", "warning");
+                    return;
+                }
+
+                java.util.Arrays.sort(backups, new java.util.Comparator<File>() {
+                    @Override
+                    public int compare(File a, File b) {
+                        return Long.compare(b.lastModified(), a.lastModified());
+                    }
+                });
+
+                ChoiceDialog<File> chooser = new ChoiceDialog<File>(backups[0],
+                        java.util.Arrays.asList(backups));
+                chooser.setTitle("Restore world backup");
+                chooser.setHeaderText("Select a backup to restore");
+                chooser.setContentText("The world is extracted into the saves folder.");
+
+                java.util.Optional<File> picked = chooser.showAndWait();
+
+                if (!picked.isPresent() || picked.get() == null) {
+                    return;
+                }
+
+                try {
+                    File restored = BackupManager.restoreWorldBackup(picked.get(), getSavesDir());
+                    status.setText("World restored:" + restored.getName());
+                    showToast("World restored:" + restored.getName(), "success");
+                    refreshWorldsList(worldsList, status);
+                } catch (Exception ex) {
+                    status.setText("Error restoring world:" + ex.getMessage());
+                    showToast("Error restoring world backup", "error");
+                }
+            }
+        });
+
         deleteBtn.setOnAction(new EventHandler<ActionEvent>() {
             @Override
             public void handle(ActionEvent event) {
@@ -9290,6 +10687,8 @@ public class LauncherUI extends Application {
         refreshWorldsList(worldsList, status);
 
         Scene scene = new Scene(root, 760, 620);
+
+        ThemeManager.apply(scene);
 
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
@@ -9351,22 +10750,26 @@ public class LauncherUI extends Application {
         return worldDir.getName();
     }
 
+    private File getInstanceWorldBackupsDir() {
+        File dir = new File(InstanceManager.getInstanceDir(getCurrentInstance()), "backups/worlds");
+
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+
+        return dir;
+    }
+
     private File backupWorld(File worldDir) throws Exception {
         if (worldDir == null || !worldDir.exists()) {
             throw new Exception("Invalid world.");
         }
 
-        File backupsDir = new File(getCurrentInstanceGameDir(), "backups");
-
-        if (!backupsDir.exists()) {
-            backupsDir.mkdirs();
-        }
+        File backupsDir = getInstanceWorldBackupsDir();
 
         String safeName = worldDir.getName().replaceAll("[\\\\/:*?\"<>|]", "_");
-        String timestamp = java.time.LocalDateTime.now()
-                .toString()
-                .replace(":", "-")
-                .replace(".", "-");
+        String timestamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss",
+                java.util.Locale.ROOT).format(new java.util.Date());
 
         File target = new File(backupsDir, safeName + "-" + timestamp + ".zip");
 
@@ -9630,6 +11033,8 @@ public class LauncherUI extends Application {
 
         Scene scene = new Scene(root, 520, 300);
 
+        ThemeManager.apply(scene);
+
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception ignored) {
@@ -9849,6 +11254,8 @@ public class LauncherUI extends Application {
 
         Scene scene = new Scene(root, 760, 620);
 
+        ThemeManager.apply(scene);
+
         try {
             scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
         } catch (Exception ignored) {
@@ -9905,7 +11312,7 @@ public class LauncherUI extends Application {
     private void openFile(File file) {
         try {
             if (file != null && file.exists()) {
-                Desktop.getDesktop().open(file);
+                PlatformManager.openFile(file);
             }
         } catch (Exception ex) {
             statusLabel.setText("Could not open file:" + ex.getMessage());

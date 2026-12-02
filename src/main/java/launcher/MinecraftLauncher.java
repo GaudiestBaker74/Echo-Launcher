@@ -17,22 +17,40 @@ import java.util.concurrent.TimeUnit;
 public class MinecraftLauncher {
 
     public static void launch(String version, String user, int ram) throws Exception {
-        launchInternal(version, user, ram, VersionManager.MC_DIR, null, "");
+        launchInternal(version, user, ram, VersionManager.MC_DIR, null, "", "", 0);
     }
 
     public static void launch(String version, String user, int ram, File gameDir) throws Exception {
-        launchInternal(version, user, ram, gameDir, null, "");
+        launchInternal(version, user, ram, gameDir, null, "", "", 0);
     }
 
     public static void launch(String version, String user, int ram, File gameDir, File customClientJar) throws Exception {
-        launchInternal(version, user, ram, gameDir, customClientJar, "");
+        launchInternal(version, user, ram, gameDir, customClientJar, "", "", 0);
     }
 
     public static void launch(String version, String user, int ram, File gameDir, File customClientJar, String extraJvmArgs) throws Exception {
-        launchInternal(version, user, ram, gameDir, customClientJar, extraJvmArgs);
+        launchInternal(version, user, ram, gameDir, customClientJar, extraJvmArgs, "", 0);
     }
 
-    private static void launchInternal(String version, String user, int ram, File gameDir, File customClientJar, String extraJvmArgs) throws Exception {
+    public static void launch(String version,
+                              String user,
+                              int ram,
+                              File gameDir,
+                              File customClientJar,
+                              String extraJvmArgs,
+                              String javaPath,
+                              int javaMajorVersion) throws Exception {
+        launchInternal(version, user, ram, gameDir, customClientJar, extraJvmArgs, javaPath, javaMajorVersion);
+    }
+
+    private static void launchInternal(String version,
+                                       String user,
+                                       int ram,
+                                       File gameDir,
+                                       File customClientJar,
+                                       String extraJvmArgs,
+                                       String javaPath,
+                                       int javaMajorVersion) throws Exception {
         if (gameDir == null) {
             gameDir = VersionManager.MC_DIR;
         }
@@ -54,8 +72,8 @@ public class MinecraftLauncher {
 
         List<String> cmd = new ArrayList<String>();
 
-        String javaPath = getJavaPath(version, json);
-        cmd.add(javaPath);
+        String resolvedJavaPath = getJavaPath(version, json, javaPath, javaMajorVersion);
+        cmd.add(resolvedJavaPath);
 
         /*
          * RAM
@@ -137,7 +155,7 @@ public class MinecraftLauncher {
         cmd.add("mojang");
 
         System.out.println("[LAUNCHER-DEBUG] Running Minecraft with Java:");
-        System.out.println(javaPath);
+        System.out.println(resolvedJavaPath);
 
         System.out.println("[LAUNCHER-DEBUG] GameDir:");
         System.out.println(gameDir.getAbsolutePath());
@@ -231,7 +249,30 @@ public class MinecraftLauncher {
         System.out.println("[LAUNCHER-DEBUG] Minecraft is still running. The launcher is free.");
     }
 
-    private static String getJavaPath(String version, JsonObject json) throws Exception {
+    private static String getJavaPath(String version,
+                                      JsonObject json,
+                                      String customJavaPath,
+                                      int customJavaMajor) throws Exception {
+        if (customJavaPath != null && !customJavaPath.trim().isEmpty()) {
+            File javaFile = new File(customJavaPath.trim());
+
+            if (!javaFile.exists() || !javaFile.isFile()) {
+                throw new Exception("The configured Java executable does not exist: " + javaFile.getAbsolutePath());
+            }
+
+            if (!PlatformManager.isWindows()) {
+                javaFile.setExecutable(true);
+            }
+
+            System.out.println("[JavaRuntime] Using per-instance Java: " + javaFile.getAbsolutePath());
+            return javaFile.getAbsolutePath();
+        }
+
+        if (customJavaMajor > 0) {
+            System.out.println("[JavaRuntime] Using per-instance Java major: " + customJavaMajor);
+            return JavaRuntimeManager.getJava(customJavaMajor);
+        }
+
         int requiredJava = resolveRequiredJavaMajor(version, json);
 
         System.out.println("[JavaRuntime] Minecraft " + version + " requires Java " + requiredJava);

@@ -191,6 +191,17 @@ resourcepack.zip.disabled
 
 ---
 
+## Tools
+
+The **Tools** entry in the top navigation groups the maintenance features:
+
+- **Updater**: checks every mod, shader and resource pack against Modrinth and CurseForge. Files installed by modpacks are identified by their SHA-1 hash, so they can be updated too. A backup of the replaced file is kept inside the instance.
+- **Duplicate mods**: finds mods sharing the same mod id, keeps the newest version and moves the old copies to `mods-backups/` instead of deleting them.
+- **Backups**: full or partial instance backups (mods, config, resource packs, shaders, worlds, screenshots, logs), restore with an automatic safety backup, deletion and quick access to the folder.
+- **Import from URL**: imports `.mrpack` and CurseForge `.zip` modpacks from a project page or a direct download URL.
+
+---
+
 ## Modpack Support
 
 Echo Launcher can import modpacks as separate instances.
@@ -207,6 +218,14 @@ Supported import methods:
 - Import from file.
 
 When importing a modpack, the launcher creates a new instance automatically and downloads the required content.
+
+`.mrpack` importing follows the Prism Launcher / MultiMC behaviour:
+
+- `modrinth.index.json` is read exactly as specified by the format (`formatVersion`, `game`, `dependencies`, `files`).
+- Only client-compatible files are downloaded; entries marked `env.client = "unsupported"` and server-only files are skipped.
+- `overrides/` and `client-overrides/` are extracted over the instance, and files that the pack author shipped disabled (`foo.jar.disabled`) stay disabled even though the index lists them.
+- The loader declared in `dependencies` (Fabric, Quilt, Forge or NeoForge) is installed automatically and the resolved profile is used to launch the instance. Warnings are stored in the instance notes when a loader cannot be installed.
+- SHA-1/SHA-512 hashes are verified while downloading.
 
 ---
 
@@ -448,18 +467,20 @@ The GitHub Actions workflow can generate:
 - [x] World manager.
 - [x] Screenshot manager.
 - [x] Multiplatform packaging.
+- [x] Real dark theme (switchable at runtime, applied to every window).
+- [x] Mod updater for Modrinth and CurseForge.
+- [x] Import CurseForge/Modrinth modpacks directly from URL.
+- [x] Better dependency resolver (exact versions, required-only, nested).
+- [x] Per-instance Java selection (major version or custom executable).
+- [x] Instance icon image picker.
+- [x] Automatic duplicate mod fixer (old copies are moved to a backup folder).
+- [x] Advanced backup/restore system (instance backups, world backup restore, safety backups).
+- [x] Loader metadata for imported modpacks (Fabric, Quilt, Forge, NeoForge).
+- [x] Native file manager support on Linux (Thunar, Nautilus, Dolphin, Nemo, PCManFM, Caja).
 
 ### Future Improvements
 
-- [ ] Real dark theme.
-- [ ] Mod updater for Modrinth and CurseForge.
-- [ ] Import CurseForge/Modrinth modpacks directly from URL.
 - [ ] Microsoft authentication.
-- [ ] Better dependency resolver.
-- [ ] Per-instance Java selection.
-- [ ] Instance icon image picker.
-- [ ] Automatic duplicate mod fixer.
-- [ ] Advanced backup/restore system.
 - [ ] Installer packages: `.msi`, `.dmg`, `.deb`, `.rpm`.
 
 ---

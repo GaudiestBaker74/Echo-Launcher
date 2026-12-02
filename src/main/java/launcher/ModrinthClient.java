@@ -30,6 +30,9 @@ public class ModrinthClient {
         public List<String> categories;
         public List<String> versions;
 
+        /** Optional pinned version id, used by dependency resolution. */
+        public String versionId;
+
         public ModResult(String slug, String title, String description, String projectId) {
             this(slug, title, description, projectId, "mod");
         }
@@ -50,6 +53,24 @@ public class ModrinthClient {
         }
     }
 
+    public static class Dependency {
+        public String projectId;
+        public String versionId;
+        public String dependencyType;
+        public String fileName;
+
+        public Dependency(String projectId, String versionId, String dependencyType, String fileName) {
+            this.projectId = projectId == null ? "" : projectId;
+            this.versionId = versionId == null ? "" : versionId;
+            this.dependencyType = dependencyType == null ? "required" : dependencyType;
+            this.fileName = fileName == null ? "" : fileName;
+        }
+
+        public boolean isRequired() {
+            return "required".equalsIgnoreCase(dependencyType);
+        }
+    }
+
     public static class ModVersionFile {
         public String url;
         public String filename;
@@ -57,16 +78,25 @@ public class ModrinthClient {
         public String projectId;
         public String projectType;
         public List<String> dependencyProjectIds;
+        public List<Dependency> dependencies;
+        public String versionName;
+        public String versionNumber;
+        public List<String> gameVersions;
+        public List<String> loaders;
 
         public ModVersionFile(String url, String filename) {
             this.url = url;
             this.filename = filename;
             this.dependencyProjectIds = new ArrayList<String>();
+            this.dependencies = new ArrayList<Dependency>();
+            this.versionName = "";
+            this.versionNumber = "";
+            this.gameVersions = new ArrayList<String>();
+            this.loaders = new ArrayList<String>();
         }
 
         public ModVersionFile(String url, String filename, String versionId, String projectId, String projectType, List<String> dependencyProjectIds) {
-            this.url = url;
-            this.filename = filename;
+            this(url, filename);
             this.versionId = versionId;
             this.projectId = projectId;
             this.projectType = projectType;
@@ -172,6 +202,13 @@ public class ModrinthClient {
     }
 
     public static ModVersionFile getLatestVersionFile(String projectId, String gameVersion, String projectType) throws Exception {
+        return getLatestVersionFile(projectId, gameVersion, projectType, "mod".equalsIgnoreCase(projectType) ? "fabric" : null);
+    }
+
+    public static ModVersionFile getLatestVersionFile(String projectId,
+                                                      String gameVersion,
+                                                      String projectType,
+                                                      String loader) throws Exception {
         if (projectId == null || projectId.trim().isEmpty()) {
             throw new Exception("Invalid Project ID.");
         }
@@ -184,16 +221,20 @@ public class ModrinthClient {
         JsonArray versions = null;
 
         if ("mod".equalsIgnoreCase(projectType)) {
-            if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
-                versions = requestVersions(projectId, normalizedGameVersion, "fabric");
+            if (loader != null && !loader.trim().isEmpty()) {
+                if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
+                    versions = requestVersions(projectId, normalizedGameVersion, loader);
+                }
+
+                if (versions == null || versions.size() == 0) {
+                    versions = requestVersions(projectId, null, loader);
+                }
             }
 
             if (versions == null || versions.size() == 0) {
-                versions = requestVersions(projectId, null, "fabric");
-            }
-
-            if (versions == null || versions.size() == 0) {
-                versions = requestVersions(projectId, normalizedGameVersion, null);
+                if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
+                    versions = requestVersions(projectId, normalizedGameVersion, null);
+                }
             }
 
             if (versions == null || versions.size() == 0) {
@@ -213,11 +254,60 @@ public class ModrinthClient {
             throw new Exception("No downloadable versions found for this content.");
         }
 
-        JsonObject selectedVersion = versions.get(0).getAsJsonObject();
+        return parseVersionFile(versions.get(0).getAsJsonObject(), projectId, projectType);
+    }
+
+    public static ModVersionFile getVersionFileByVersionId(String versionId) throws Exception {
+        if (versionId == null || versionId.trim().isEmpty()) {
+            throw new Exception("Invalid version ID.");
+        }
+
+        String url = API_BASE + "/version/" + encode(versionId.trim());
+        JsonObject version = readJsonObject(url);
+
+        String projectId = getString(version, "project_id", "");
+        String projectType = "mod";
+
+        return parseVersionFile(version, projectId, projectType);
+    }
+
+    public static ModVersionFile getVersionByFileHash(String sha1) throws Exception {
+        if (sha1 == null || sha1.trim().isEmpty()) {
+            throw new Exception("Invalid file hash.");
+        }
+
+        String url = API_BASE + "/version_file/" + encode(sha1.trim()) + "?algorithm=sha1";
+        JsonObject version = readJsonObject(url);
+        String projectId = getString(version, "project_id", "");
+
+        return parseVersionFile(version, projectId, "mod");
+    }
+
+    public static String getProjectTitle(String projectId) {
+        if (projectId == null || projectId.trim().isEmpty()) {
+            return "";
+        }
+
+        try {
+            JsonObject project = readJsonObject(API_BASE + "/project/" + encode(projectId.trim()));
+            return getString(project, "title", "");
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private static ModVersionFile parseVersionFile(JsonObject selectedVersion,
+                                                   String projectId,
+                                                   String projectType) throws Exception {
+        if (selectedVersion == null) {
+            throw new Exception("Invalid version data.");
+        }
 
         String selectedVersionId = getString(selectedVersion, "id", "");
+        String resolvedProjectId = getString(selectedVersion, "project_id", projectId);
 
-        List<String> dependencies = new ArrayList<String>();
+        List<String> dependencyProjectIds = new ArrayList<String>();
+        List<Dependency> dependencies = new ArrayList<Dependency>();
 
         if (selectedVersion.has("dependencies") && selectedVersion.get("dependencies").isJsonArray()) {
             JsonArray deps = selectedVersion.getAsJsonArray("dependencies");
@@ -226,18 +316,24 @@ public class ModrinthClient {
                 try {
                     JsonObject dep = depElement.getAsJsonObject();
 
-                    String dependencyType = getString(dep, "dependency_type", "");
-
-                    if (!"required".equalsIgnoreCase(dependencyType)) {
-                        continue;
-                    }
-
+                    String dependencyType = getString(dep, "dependency_type", "required");
                     String depProjectId = getString(dep, "project_id", "");
+                    String depVersionId = getString(dep, "version_id", "");
+                    String depFileName = getString(dep, "file_name", "");
 
-                    if (depProjectId != null && !depProjectId.trim().isEmpty()) {
-                        if (!dependencies.contains(depProjectId)) {
-                            dependencies.add(depProjectId);
-                        }
+                    Dependency dependency = new Dependency(
+                            depProjectId,
+                            depVersionId,
+                            dependencyType,
+                            depFileName);
+
+                    dependencies.add(dependency);
+
+                    if ("required".equalsIgnoreCase(dependencyType)
+                            && depProjectId != null
+                            && !depProjectId.trim().isEmpty()
+                            && !dependencyProjectIds.contains(depProjectId)) {
+                        dependencyProjectIds.add(depProjectId);
                     }
                 } catch (Exception ignored) {
                 }
@@ -284,12 +380,10 @@ public class ModrinthClient {
                     selectedFile = fileObj;
                     break;
                 }
+
                 if ("modpack".equalsIgnoreCase(projectType) && filename.endsWith(".mrpack")) {
                     selectedFile = fileObj;
                     break;
-                }
-                if ("modpack".equalsIgnoreCase(projectType)) {
-                    filename = "modrinth-modpack.mrpack";
                 }
             }
         }
@@ -308,19 +402,45 @@ public class ModrinthClient {
         if (filename.isEmpty()) {
             if ("mod".equalsIgnoreCase(projectType)) {
                 filename = "modrinth-mod.jar";
+            } else if ("modpack".equalsIgnoreCase(projectType)) {
+                filename = "modrinth-modpack.mrpack";
             } else {
                 filename = "modrinth-content.zip";
             }
         }
 
-        return new ModVersionFile(
+        ModVersionFile file = new ModVersionFile(
                 url,
                 filename,
                 selectedVersionId,
-                projectId,
+                resolvedProjectId,
                 projectType,
-                dependencies
-        );
+                dependencyProjectIds);
+
+        file.dependencies = dependencies;
+        file.versionName = getString(selectedVersion, "name", "");
+        file.versionNumber = getString(selectedVersion, "version_number", "");
+        file.gameVersions = getStringArray(selectedVersion, "game_versions");
+        file.loaders = getStringArray(selectedVersion, "loaders");
+
+        return file;
+    }
+
+    private static List<String> getStringArray(JsonObject obj, String key) {
+        List<String> values = new ArrayList<String>();
+
+        if (obj == null || !obj.has(key) || !obj.get(key).isJsonArray()) {
+            return values;
+        }
+
+        for (JsonElement element : obj.getAsJsonArray(key)) {
+            try {
+                values.add(element.getAsString());
+            } catch (Exception ignored) {
+            }
+        }
+
+        return values;
     }
 
     private static JsonArray requestVersions(String projectId, String gameVersion, String loader) throws Exception {
@@ -359,6 +479,14 @@ public class ModrinthClient {
     public static List<ModVersionFile> getVersionFiles(String projectId,
                                                        String gameVersion,
                                                        String projectType) throws Exception {
+        return getVersionFiles(projectId, gameVersion, projectType,
+                "mod".equalsIgnoreCase(projectType) ? "fabric" : null);
+    }
+
+    public static List<ModVersionFile> getVersionFiles(String projectId,
+                                                       String gameVersion,
+                                                       String projectType,
+                                                       String loader) throws Exception {
         if (projectId == null || projectId.trim().isEmpty()) {
             throw new Exception("Invalid Project ID.");
         }
@@ -371,21 +499,19 @@ public class ModrinthClient {
         JsonArray versions = null;
 
         if ("mod".equalsIgnoreCase(projectType)) {
-            if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
-                versions = requestVersions(projectId, normalizedGameVersion, "fabric");
+            if (loader != null && !loader.trim().isEmpty() && normalizedGameVersion != null) {
+                versions = requestVersions(projectId, normalizedGameVersion, loader);
             }
 
-            if (versions == null || versions.size() == 0) {
+            if ((versions == null || versions.size() == 0) && normalizedGameVersion != null) {
                 versions = requestVersions(projectId, normalizedGameVersion, null);
             }
 
-            if (versions == null || versions.size() == 0) {
-                versions = requestVersions(projectId, null, "fabric");
+            if ((versions == null || versions.size() == 0) && loader != null && !loader.trim().isEmpty()) {
+                versions = requestVersions(projectId, null, loader);
             }
-        } else {
-            if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
-                versions = requestVersions(projectId, normalizedGameVersion, null);
-            }
+        } else if (normalizedGameVersion != null && !normalizedGameVersion.isEmpty()) {
+            versions = requestVersions(projectId, normalizedGameVersion, null);
         }
 
         if (versions == null || versions.size() == 0) {
@@ -397,76 +523,12 @@ public class ModrinthClient {
         for (JsonElement element : versions) {
             try {
                 JsonObject versionObj = element.getAsJsonObject();
+                ModVersionFile file = parseVersionFile(versionObj, projectId, projectType);
 
-                String versionId = getString(versionObj, "id", "");
-                String versionName = getString(versionObj, "name", versionId);
+                String versionName = getString(versionObj, "name", file.versionId);
                 String versionNumber = getString(versionObj, "version_number", "");
 
-                List<String> dependencies = new ArrayList<String>();
-
-                if (versionObj.has("dependencies") && versionObj.get("dependencies").isJsonArray()) {
-                    JsonArray deps = versionObj.getAsJsonArray("dependencies");
-
-                    for (JsonElement depElement : deps) {
-                        JsonObject dep = depElement.getAsJsonObject();
-
-                        String dependencyType = getString(dep, "dependency_type", "");
-
-                        if (!"required".equalsIgnoreCase(dependencyType)) {
-                            continue;
-                        }
-
-                        String depProjectId = getString(dep, "project_id", "");
-
-                        if (depProjectId != null && !depProjectId.trim().isEmpty() && !dependencies.contains(depProjectId)) {
-                            dependencies.add(depProjectId);
-                        }
-                    }
-                }
-
-                if (!versionObj.has("files") || !versionObj.get("files").isJsonArray()) {
-                    continue;
-                }
-
-                JsonArray files = versionObj.getAsJsonArray("files");
-
-                JsonObject selectedFile = null;
-
-                for (JsonElement f : files) {
-                    JsonObject fileObj = f.getAsJsonObject();
-
-                    if (fileObj.has("primary") && fileObj.get("primary").getAsBoolean()) {
-                        selectedFile = fileObj;
-                        break;
-                    }
-                }
-
-                if (selectedFile == null && files.size() > 0) {
-                    selectedFile = files.get(0).getAsJsonObject();
-                }
-
-                if (selectedFile == null) {
-                    continue;
-                }
-
-                String url = getString(selectedFile, "url", "");
-                String filename = getString(selectedFile, "filename", "");
-
-                if (url.isEmpty() || filename.isEmpty()) {
-                    continue;
-                }
-
-                ModVersionFile file = new ModVersionFile(
-                        url,
-                        filename,
-                        versionId,
-                        projectId,
-                        projectType,
-                        dependencies
-                );
-
                 file.versionId = versionName + (versionNumber.isEmpty() ? "" : " (" + versionNumber + ")");
-
                 result.add(file);
             } catch (Exception ignored) {
             }
